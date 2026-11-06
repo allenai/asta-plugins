@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- New `asta biopathways` commands and a `build-pathway` skill: turn a gene list
+  or an omics result into a request for the Biopathways pathway builder, check
+  it against the builder's schema, submit it, follow its progress, and open the
+  finished causal graph in the Causal UI. `ASTA_BIOPATHWAYS_URL`,
+  `ASTA_BIOPATHWAYS_VIEWER_URL` and `ASTA_BIOPATHWAYS_TOKEN` override the
+  endpoint, the viewer and the token for these commands alone.
+
 - `asta literature find` runs on Paper Finder's tasks API v4: it starts a
   quick (`standard`) search, polls for its result until `--timeout`, and waits
   out a full queue. Each paper now has its relevance summary and criteria,

@@ -6,6 +6,7 @@ from asta_artifact.cli import main as artifacts
 from asta import __version__
 from asta.analyze_data import analyze_data
 from asta.autodiscovery.commands import autodiscovery
+from asta.biopathways.commands import biopathways
 from asta.commands.auth import auth
 from asta.commands.workspace import workspace
 from asta.documents import documents
@@ -74,6 +75,7 @@ cli.add_command(documents)
 cli.add_command(experiment)
 cli.add_command(pdf_extraction)
 cli.add_command(autodiscovery)
+cli.add_command(biopathways)
 
 # Register literature subcommands
 literature.add_command(find)
