@@ -8,7 +8,7 @@ allowed-tools: Bash(asta biopathways *) Bash(asta auth status) Bash(asta auth lo
 
 Biopathways builds a **causal pathway graph** from the literature: starting at a set of input genes, it searches papers, records cited claims, resolves conflicting evidence and links the inputs to a target process. The finished graph opens in the **Causal UI**.
 
-A build runs for **up to a few hours** on a **small shared queue**, and every build spends real LLM budget. So the job here is to help the researcher write one good request, check it, get an explicit yes, and then watch it.
+A build runs for **hours** on a **small shared queue**, and even a small build spends tens of dollars of LLM budget. So the job here is to help the researcher write one good request, check it, get an explicit yes, and then watch it.
 
 All builder calls go through `asta biopathways` (run `asta biopathways --help`). Auth is `asta auth login`.
 
@@ -69,7 +69,7 @@ Save it as `request.json` where the researcher can read it.
 ## Step 3 — Validate, then confirm
 
 1. `asta biopathways validate request.json`. Fix every error. Treat warnings about unrecognized fields as errors too: those fields would be silently ignored.
-2. **Show the researcher the request** and say plainly that the build takes up to a few hours, waits in a shared queue, and spends LLM budget. Then ask for a clear yes.
+2. **Show the researcher the request** and say plainly that the build takes hours, waits in a shared queue, and spends real LLM budget. For scale: a 5-gene `bfs` build at `max_depth` 1 took about 3 hours and about $50, and larger lists and depths cost more. Then ask for a clear yes.
 3. **Submit only after that yes:** `asta biopathways submit request.json`. It prints the job `id` and its `viewer_url`. Give both to the researcher right away. The job id is all anyone needs to check on it later.
 
 Never submit variants or retries without asking: each one takes a queue slot for hours.
