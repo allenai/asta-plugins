@@ -11,9 +11,10 @@ from asta.biopathways.client import (
     TERMINAL_STATUSES,
     BiopathwaysClient,
     summarize_result,
+    with_default_builder,
 )
 
-REQUIRED_FIELDS = ("builder", "inputs", "target", "disease_context")
+REQUIRED_FIELDS = ("inputs", "target", "disease_context")
 
 
 def _client() -> BiopathwaysClient:
@@ -35,7 +36,7 @@ def _load_request(path: str) -> dict[str, Any]:
         raise click.ClickException(f"Cannot read {path}: {e}")
     if not isinstance(request, dict):
         raise click.ClickException(f"{path} must hold a JSON object")
-    return request
+    return with_default_builder(request)
 
 
 def _local_problems(request: dict[str, Any]) -> list[str]:

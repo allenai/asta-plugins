@@ -22,15 +22,16 @@ TOKEN_ENV = "ASTA_BIOPATHWAYS_TOKEN"
 
 # The builders this client offers. The server knows others (an evaluation
 # baseline, the editor used by `edit`), but these two are the ones people run.
+DEFAULT_BUILDER = "pathway_agent"
+
+# The builders this client offers. The server knows others, but this is the one
+# the Causal UI builds with, and a request that names no builder gets it here
+# rather than the server's own default.
 BUILDERS = {
-    "bfs": (
-        "Fixed pipeline: search, enrichment, ontology, conflict resolution, "
-        "arbitration, grounding. Structured fields; max_depth is a hard cap."
-    ),
     "pathway_agent": (
-        "An agent drives the same stages from a free-text instruction "
-        "(required, in config_override), which takes precedence over the "
-        "structured fields. Can extend a base graph."
+        "An agent drives the build from a free-text instruction (required, in "
+        "config_override), which takes precedence over the structured fields. "
+        "Can extend a base graph."
     ),
 }
 
@@ -38,6 +39,13 @@ TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 _JSON_TIMEOUT = 60
 _STREAM_CHUNK = 1 << 20
+
+
+def with_default_builder(request: dict[str, Any]) -> dict[str, Any]:
+    """`request` with DEFAULT_BUILDER filled in when it names no builder."""
+    if request.get("builder"):
+        return request
+    return {**request, "builder": DEFAULT_BUILDER}
 
 
 class BiopathwaysError(Exception):
@@ -180,12 +188,12 @@ class BiopathwaysClient:
     # -- Jobs ------------------------------------------------------------------
 
     def submit(self, request: dict[str, Any]) -> dict[str, Any]:
-        """Submit a PathwayRequest. Returns {id, status, url}."""
-        if not request.get("builder"):
-            # The server would default to bfs, silently running the wrong
-            # builder for a request written for pathway_agent.
-            raise ValueError("The request must name its builder")
-        return self._post("/api/jobs", request)
+        """Submit a PathwayRequest. Returns {id, status, url}.
+
+        A request without a builder gets DEFAULT_BUILDER, never the server's
+        own default.
+        """
+        return self._post("/api/jobs", with_default_builder(request))
 
     def edit(self, job_id: str, instruction: str) -> dict[str, Any]:
         """Submit an editor_agent job that edits an existing job's graph.

@@ -141,10 +141,14 @@ class TestAuth:
 
 
 class TestSubmit:
-    def test_requires_builder(self, server):
-        with pytest.raises(ValueError, match="builder"):
-            _client().submit({"inputs": ["APP"], "target": "x", "disease_context": ""})
-        assert server.requests == []
+    def test_defaults_to_pathway_agent(self, server):
+        # Never the server's own default builder.
+        server.routes[("POST", "/api/jobs")] = (
+            201,
+            {"id": "job-1", "status": "queued", "url": ""},
+        )
+        _client().submit({"inputs": ["APP"], "target": "x", "disease_context": ""})
+        assert json.loads(server.requests[0].data)["builder"] == "pathway_agent"
 
     def test_posts_request(self, server):
         server.routes[("POST", "/api/jobs")] = (
@@ -342,7 +346,22 @@ class TestCli:
     def test_validate_reports_local_problems_without_calling(self, server, tmp_path):
         r = self._run("validate", self._write(tmp_path, {"inputs": ["APP"]}))
         assert r.exit_code == 1
-        assert "builder" in r.output and server.requests == []
+        assert "target" in r.output and server.requests == []
+
+    def test_validate_defaults_to_pathway_agent(self, server, tmp_path):
+        _schema_routes(server)
+        server.routes[("POST", "/api/builders/pathway_agent/validate_config")] = (
+            200,
+            {"ok": True},
+        )
+        req = {
+            "inputs": ["APP"],
+            "target": "x",
+            "disease_context": "",
+            "config_override": {"instruction": "build"},
+        }
+        r = self._run("validate", self._write(tmp_path, req))
+        assert r.exit_code == 0
 
     def test_validate_flags_missing_instruction(self, server, tmp_path):
         _schema_routes(server)

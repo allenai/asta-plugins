@@ -33,14 +33,11 @@ Tell the researcher plainly:
 
 In plain conversation, settle:
 - **The biology, in the researcher's words:** the target process or phenotype, the disease context, and anything about which evidence to prefer (for example "weight human evidence over rodent").
-- **Which builder** (`asta biopathways builders`):
-  - **`pathway_agent`**: an agent drives the build from a free-text instruction. Prefer it when the researcher's question has nuance worth stating in words.
-  - **`bfs`**: a fixed, predictable pipeline from the structured fields alone, with `max_depth` as a hard cap. Prefer it for a quick, plain build.
 - **Seed papers (optional):** PDFs the researcher wants the build to read. Upload them with `asta biopathways upload <pdf>...` and keep the upload ids. Only uploaded PDFs can be seeds.
 
 ## Step 2 — Draft `request.json`
 
-Run `asta biopathways schema <builder>` and draft the request from what it returns. **Never invent `config_override` keys**: use only keys that appear in that schema.
+Builds use the `pathway_agent` builder: an agent drives the build from a free-text instruction. Run `asta biopathways schema pathway_agent` and draft the request from what it returns. **Never invent `config_override` keys**: use only keys that appear in that schema.
 
 ```json
 {
@@ -49,7 +46,6 @@ Run `asta biopathways schema <builder>` and draft the request from what it retur
   "inputs": ["GRIN2B", "CAMK2A", "SLC17A7"],
   "target": "excitotoxicity",
   "disease_context": "Alzheimer's disease",
-  "max_depth": 3,
   "config_override": {
     "instruction": "...",
     "evidence_guidance": "Prefer human studies; use rodent evidence only where no human evidence exists.",
@@ -58,9 +54,9 @@ Run `asta biopathways schema <builder>` and draft the request from what it retur
 }
 ```
 
-- **Always set `builder`.** Without it the server runs `bfs`.
+- Keep `"builder": "pathway_agent"`. Don't switch builders unless the researcher asks for one by name.
 - `inputs` is a list of gene symbols (from `genes.txt` when you did Step 0).
-- **For `pathway_agent`, `instruction` is required** and takes precedence over `inputs`, `target` and `disease_context`. Write it as the complete query: restate the inputs, the target and the disease context, and add the researcher's question in their own words plus one line on how the genes were selected.
+- **`instruction` is required** and takes precedence over `inputs`, `target` and `disease_context`. Write it as the complete query: restate the inputs, the target and the disease context, and add the researcher's question in their own words plus one line on how the genes were selected.
 - Put evidence preferences in `evidence_guidance`, in the researcher's words.
 - Leave every other field at its default unless the researcher asks.
 
@@ -69,7 +65,7 @@ Save it as `request.json` where the researcher can read it.
 ## Step 3 — Validate, then confirm
 
 1. `asta biopathways validate request.json`. Fix every error. Treat warnings about unrecognized fields as errors too: those fields would be silently ignored.
-2. **Show the researcher the request** and say plainly that the build takes hours, waits in a shared queue, and spends real LLM budget. For scale: a 5-gene `bfs` build at `max_depth` 1 took about 3 hours and about $50, and larger lists and depths cost more. Then ask for a clear yes.
+2. **Show the researcher the request** and say plainly that the build takes hours, waits in a shared queue, and spends real LLM budget. For scale: most builds so far have cost between about $50 and $250 (typically about $130) and taken several hours, and longer gene lists cost more. Then ask for a clear yes.
 3. **Submit only after that yes:** `asta biopathways submit request.json`. It prints the job `id` and its `viewer_url`. Give both to the researcher right away. The job id is all anyone needs to check on it later.
 
 Never submit variants or retries without asking: each one takes a queue slot for hours.
@@ -98,7 +94,7 @@ asta biopathways cost <job-id>
 ```
 
 `result` writes the graph and prints a summary. Report:
-- **The Causal UI link** (`viewer_url`). That's where the graph is viewed, edited and explored.
+- **The Causal UI link** (`viewer_url`). That's where the graph is viewed, edited and explored. If you're running on the researcher's own computer, offer to open it for them with `asta biopathways open <job-id> --launch`.
 - **The size** (nodes, edges) and **the cost** (`total_cost_usd`).
 - **The inputs that never connected** (`unconnected_inputs`) and any **requested inputs missing from the graph** (`inputs_not_in_graph`). Suggest why: weak hits, aliases, or genes with little literature on this target.
 - If `partial` is true, the job failed and this is the graph it salvaged. Say so, and include the job's `error` from `status`.
@@ -110,4 +106,4 @@ Then offer next steps:
 ## Other commands
 
 - `asta biopathways list [--status completed] [--format text]` lists jobs you can read.
-- `asta biopathways open <job-id>` prints the Causal UI link.
+- `asta biopathways open <job-id>` prints the Causal UI link; add `--launch` to also open it in the browser on this computer.
