@@ -190,13 +190,14 @@ Copy `assets/devcontainer.json` to `.devcontainer/devcontainer.json`. If the pro
 
 For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
 `scripts/cloud-setup.sh` and commit it. Run it as the agent's user in a Debian
-or Ubuntu checkout with Git and `curl`. Setup uses sudo only when it needs to
-install system packages. It installs the Asta CLI at the upstream ref in
+or Ubuntu checkout on amd64 or arm64 with Git and `curl`. Setup uses sudo only
+when it needs to install system packages. It installs the Asta CLI at the upstream ref in
 `.github/workflows/docs.yml` and selects the Quarto release used in the Asta
-image. The reusable workflow defaults to the current Quarto release. To use
-the same version in the cloud and in CI, set the workflow job's
-`with.quarto-version` and the cloud environment's `QUARTO_VERSION` to the same
-exact release. Setup also installs `make` and `gh` if missing.
+image by default. For matching cloud and CI renders, set the workflow job's
+`with.quarto-version` to `"1.7.29"`. If you choose a different exact release,
+set both `with.quarto-version` and the cloud environment's `QUARTO_VERSION`
+to that version. The reusable workflow uses the current Quarto release when
+`with.quarto-version` is omitted. Setup also installs `make` and `gh` if missing.
 It installs a basic LaTeX toolchain when `paper/` exists. Set `PAPER_DIR`
 relative to the repository root for a different paper location. Add any extra
 TeX packages your paper needs to the environment. Workspace commands run
@@ -231,9 +232,9 @@ workflow pin. To use one copy for both agents, commit it at
   to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
   command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
   If the workflow pin changes on the task branch, rerun setup from that checkout.
-- **Network.** Allow GitHub (`github.com`, `codeload.github.com` and
-  `release-assets.githubusercontent.com`), `pypi.org`, `files.pythonhosted.org`
-  and the system's apt mirrors. Allow `astral.sh` when setup needs to install uv.
+- **Network.** Allow GitHub (`github.com`, `codeload.github.com`,
+  `release-assets.githubusercontent.com` and `objects.githubusercontent.com`),
+  `pypi.org`, `files.pythonhosted.org` and the system's apt mirrors.
   Setup and `make check` both fetch the pinned `asta-plugins` source archive.
 
 Run `make check` and use the product's GitHub integration to open the PR once
@@ -265,7 +266,8 @@ environment's install step provisions the CLI before the agent starts.
 With permission to push, have each agent open its own PR through the service's
 GitHub integration and return the Pages URL from the deployment comment.
 Open each preview and verify the edit appears. Record the session and PR links
-with the test results. The repository's CI smoke test exercises both Linux
-setup sequences and renders a managed workspace without credentials. The
-hosted smoke test checks skill discovery, network restrictions, GitHub writes,
-and preview retrieval in the two services.
+with the test results. The repository's CI smoke test starts each setup
+sequence in a minimal Ubuntu container and renders a managed workspace with
+the CLI built from the commit under test, without credentials. The hosted
+smoke test checks skill discovery, network restrictions, GitHub writes, and
+preview retrieval in the two services.

@@ -8,6 +8,9 @@ case "${1:-}" in
 esac
 
 source_root=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
+source_ref=$(git -C "$source_root" rev-parse HEAD)
+expected_version=$(git -C "$source_root" show "$source_ref:pyproject.toml" |
+  python3 -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["project"]["version"])')
 skill="$source_root/plugins/asta-tools/skills/workspace"
 assets="$skill/assets"
 scratch=$(mktemp -d)
@@ -19,10 +22,12 @@ mkdir -p .github/workflows scripts "$skills_dir"
 cp -R "$skill" "$skills_dir/workspace"
 cp "$assets/$instructions" .
 cp "$assets/cloud-setup.sh" scripts/
-# Release checks run before the template's next version tag exists.
-smoke_version=0.130.0
-sed -E "s|(workspace-quarto-site\.yml@)v[0-9.]+|\\1v$smoke_version|" \
+sed -E "s|(workspace-quarto-site\.yml@)[A-Za-z0-9._/-]+|\\1$source_ref|" \
   "$assets/docs.yml" > .github/workflows/docs.yml
+if [[ "$(grep -Fc "workspace-quarto-site.yml@$source_ref" .github/workflows/docs.yml)" != 1 ]]; then
+  echo "Could not pin the workspace fixture to $source_ref." >&2
+  exit 1
+fi
 cp "$assets/Makefile.managed" Makefile
 cp "$assets/gitignore" .gitignore
 printf 'project:\n  type: website\n' > _quarto.yml
@@ -30,13 +35,13 @@ printf '%s\n' '---' 'title: Cloud workspace smoke test' '---' > index.qmd
 git add .github .gitignore scripts "$skills_dir" "$instructions" Makefile _quarto.yml index.qmd
 
 # Use a fresh home and shell with no Asta or GitHub credentials.
-clean_shell=(env -i "HOME=$scratch/home" "PATH=$PATH" bash --noprofile --norc -eu)
+clean_shell=(env -i "HOME=$scratch/home" "PATH=$PATH" CI=true bash --noprofile --norc -eu)
 
 # Codex runs setup before the agent phase. Claude runs it in the agent session.
 if [[ "$1" == codex ]]; then
   "${clean_shell[@]}" scripts/cloud-setup.sh
 fi
-"${clean_shell[@]}" -s -- "$1" "$smoke_version" <<'AGENT_SHELL'
+"${clean_shell[@]}" -s -- "$1" "$expected_version" <<'AGENT_SHELL'
 if [[ "$1" == claude ]]; then
   bash scripts/cloud-setup.sh
 fi

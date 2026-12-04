@@ -86,16 +86,23 @@ jobs:
     if: github.event_name != 'pull_request' || needs.scope.outputs.workspace == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    container:
+      image: ubuntu:24.04
     strategy:
       fail-fast: false
       matrix:
         setup: [claude, codex]
     steps:
+      - name: Install cloud base tools
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates curl git python3
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v6
-      - run: bash scripts/check-workspace-cloud.sh "$SETUP"
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          bash scripts/check-workspace-cloud.sh "$SETUP"
         env:
           SETUP: ${{ matrix.setup }}
   comparison:
