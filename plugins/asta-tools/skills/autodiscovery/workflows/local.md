@@ -12,6 +12,15 @@ uv tool install --upgrade asta-autodiscovery
 
 **Prerequisites:** Python 3.12+ and [uv package manager](https://docs.astral.sh/uv/).
 
+Without uv, install with pip in a virtual environment:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install --upgrade asta-autodiscovery
+```
+
+pip does not put `auto-discovery` on your `PATH`. Run it as `.venv/bin/auto-discovery` (`.venv\Scripts\auto-discovery` on Windows) in the commands below.
+
 Verify the install:
 
 ```bash
@@ -76,7 +85,7 @@ If the user has an `ANTHROPIC_API_KEY` environment variable set, use Claude Opus
 --belief_model anthropic/claude-opus-5
 --vision_model anthropic/claude-opus-5
 ```
-Leave `--dedupe` off with an Anthropic key only: its embeddings use an OpenAI model.
+Leave `--dedupe` off with an Anthropic key only: it needs `--embedding_model`, and Anthropic has no embedding models.
 
 If the user wishes to use Gemini-family models, prompt them to create a service account key using [these instructions](https://docs.cloud.google.com/iam/docs/keys-create-delete),
 and save it to a local file. Then set these environment variables:
@@ -92,4 +101,6 @@ export VERTEXAI_LOCATION=global
 - A model's safety filter can stop a response partway through. AutoDiscovery does not retry and records no experiment, so a run can end almost immediately with exit status 0 and no experiments. If a run ends with "No new experiment generated", search the log for `content_filter`. We have seen this with `anthropic/claude-opus-5-5` on infectious disease data, where `anthropic/claude-opus-5` ran the same data to the end. This is why Opus 5 is the one recommended above.
 
 ## Result Summarization
+Results are in `<out_dir>/mcts_nodes.json`, with an HTML report at `<out_dir>/report/index.html`. In local results the `is_surprising` flag is named `surprising`.
+
 See `assets/interpreting-results.md` for instructions on how to report a result back to the uesr

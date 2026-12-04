@@ -1,7 +1,7 @@
 ---
 name: autodiscovery
 description: Create, configure, and monitor AutoDiscovery runs — either via the hosted service (`asta autodiscovery`) or via the local CLI (`auto-discovery`). Use when the user asks about their runs, experiments, discoveries, wants to check status, or wants to start a new discovery run.
-allowed-tools: Bash(asta autodiscovery *) Bash(asta auth *) Bash(auto-discovery *) Bash(uv tool *) Bash(command -v *) Read(*) Write(*.json) TaskOutput
+allowed-tools: Bash(asta autodiscovery *) Bash(asta auth *) Bash(auto-discovery *) Bash(uv tool *) Bash(python -m venv *) Bash(.venv/bin/python -m pip *) Bash(.venv/bin/auto-discovery *) Bash(command -v *) Read(*) Write(*.json) TaskOutput
 ---
 
 # AutoDiscovery
