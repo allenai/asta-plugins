@@ -14,6 +14,16 @@
   `ASTA_PATHWAYS_TOKEN` override the endpoint, the viewer and the token for
   these commands alone.
 
+- The autodiscovery skill's local workflow gives a pip install for machines
+  without uv, says where a local run's results are, and corrects its
+  `--dedupe` note.
+
+- The autodiscovery skill's local workflow is updated for `asta-autodiscovery`
+  2.0.1: runs call `auto-discovery` directly (`scripts/run_relaxed.py` is
+  removed), the install no longer pins Python 3.13, and `--model` is required.
+  It gains an example command with a small synthetic dataset
+  (`assets/example.csv`).
+
 - `asta literature find` runs on Paper Finder's tasks API v4: it starts a
   quick (`standard`) search, polls for its result until `--timeout`, and waits
   out a full queue. Each paper now has its relevance summary and criteria,

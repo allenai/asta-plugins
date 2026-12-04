@@ -7,14 +7,19 @@ Run AutoDiscovery on the user's own machine via the `auto-discovery` CLI, which 
 Install (or upgrade) the local CLI with `uv`:
 
 ```bash
-if ! command -v auto-discovery >/dev/null 2>&1; then
-  uv tool install --python 3.13 asta-autodiscovery
-fi
+uv tool install --upgrade asta-autodiscovery
 ```
 
-**Prerequisites:** Python 3.13+ and [uv package manager](https://docs.astral.sh/uv/).
+**Prerequisites:** Python 3.12+ and [uv package manager](https://docs.astral.sh/uv/).
 
-`--python 3.13` is needed. Without it, uv builds on the newest Python it finds, where AutoDiscovery's `h5py` dependency has no prebuilt package and the install fails part-way through compiling it.
+Without uv, install with pip in a virtual environment:
+
+```bash
+python -m venv .venv
+.venv/bin/python -m pip install --upgrade asta-autodiscovery
+```
+
+pip does not put `auto-discovery` on your `PATH`. Run it as `.venv/bin/auto-discovery` (`.venv\Scripts\auto-discovery` on Windows) in the commands below.
 
 Verify the install:
 
@@ -44,6 +49,18 @@ The CLI requires, at a minimum, the following information:
 - A high-level guidance to steer exploration (`--intent`)
 - Experiment parameters (`--n_experiments`, `--n_threads`)
 - An output directory (`--out_dir`)
+- A model (`--model`, see Credentials)
+
+For example, from the root of this repository:
+
+```bash
+auto-discovery --name "example" \
+  --description "Synthetic data: 40 rows with a group label, three numeric inputs (x1, x2, x3) and a numeric outcome (y)." \
+  --intent "Which columns are related to y?" \
+  --model openai/gpt-6-luna --n_experiments 2 \
+  --out_dir /tmp/autodiscovery-example \
+  plugins/asta-tools/skills/autodiscovery/assets/example.csv
+```
 
 When helping the user build configuration:
 
@@ -53,7 +70,7 @@ When helping the user build configuration:
 3. Suggest < 10 experiments for a trial run, more for an in-depth analysis
 
 ### Credentials
-Model names need a provider prefix (`openai/`, `anthropic/`, `vertex_ai/`). Every model flag defaults to Gemini, so when using another provider, set all three.
+Model names need a provider prefix (`openai/`, `anthropic/`, `vertex_ai/`). `--model` is required; `--belief_model` and `--vision_model` follow it when not given.
 
 If the user has an `OPENAI_API_KEY` environment variable set, use GPT-6 Luna (about 6 to 8 minutes and $0.10 per experiment):
 ```
@@ -68,9 +85,9 @@ If the user has an `ANTHROPIC_API_KEY` environment variable set, use Claude Opus
 --belief_model anthropic/claude-opus-5
 --vision_model anthropic/claude-opus-5
 ```
-Leave `--dedupe` off with an Anthropic key only: its embeddings use an OpenAI model.
+Leave `--dedupe` off with an Anthropic key only: it needs `--embedding_model`, and Anthropic has no embedding models.
 
-If the user wishes to use Gemini-family models (the default), prompt them to create a service account key using [these instructions](https://docs.cloud.google.com/iam/docs/keys-create-delete),
+If the user wishes to use Gemini-family models, prompt them to create a service account key using [these instructions](https://docs.cloud.google.com/iam/docs/keys-create-delete),
 and save it to a local file. Then set these environment variables:
 ```
 export GOOGLE_APPLICATION_CREDENTIALS=<path-to-key-file>
@@ -78,20 +95,12 @@ export VERTEXAI_PROJECT=<user's project-id>
 export VERTEXAI_LOCATION=global
 ```
 
-### Starting a run
-
-Unless otherwise specified, start every local run with `scripts/run_relaxed.py` rather than calling `auto-discovery` directly, whichever provider is used. AutoDiscovery's own reviewer fails an experiment for any gap against its plan, so many sound experiments are thrown out; this script runs AutoDiscovery with a reviewer that fails an experiment only when its main result is wrong or untested. It takes the same arguments as `auto-discovery`:
-
-```bash
-"$(uv tool dir)/asta-autodiscovery/bin/python" -I scripts/run_relaxed.py <auto-discovery arguments>
-```
-
-In our tests it raised GPT-6 Luna's pass rate from about a third to nearly all experiments, and cost less per usable experiment. It prints `experiment_reviewer: relaxed system message active` when it starts. More experiments pass, so read the results rather than trusting the pass count. Tested with `asta-autodiscovery` 1.0.1.
-
 ### Known behaviours
 
 - A run whose model calls all fail (a missing or invalid key, no quota) does not stop on its own; it retries indefinitely and writes a large log. Watch the first few minutes of a new run and stop it if every call errors.
 - A model's safety filter can stop a response partway through. AutoDiscovery does not retry and records no experiment, so a run can end almost immediately with exit status 0 and no experiments. If a run ends with "No new experiment generated", search the log for `content_filter`. We have seen this with `anthropic/claude-opus-5-5` on infectious disease data, where `anthropic/claude-opus-5` ran the same data to the end. This is why Opus 5 is the one recommended above.
 
 ## Result Summarization
+Results are in `<out_dir>/mcts_nodes.json`, with an HTML report at `<out_dir>/report/index.html`. In local results the `is_surprising` flag is named `surprising`.
+
 See `assets/interpreting-results.md` for instructions on how to report a result back to the uesr
