@@ -4,8 +4,9 @@
 
 - The autodiscovery skill's local workflow is updated for `asta-autodiscovery`
   2.0.1: runs call `auto-discovery` directly (`scripts/run_relaxed.py` is
-  removed), the install no longer pins Python 3.13, and only `--model` needs
-  setting.
+  removed), the install no longer pins Python 3.13, and `--model` is required.
+  It gains an example command with a small synthetic dataset
+  (`assets/example.csv`).
 
 - `asta literature find` runs on Paper Finder's tasks API v4: it starts a
   quick (`standard`) search, polls for its result until `--timeout`, and waits
