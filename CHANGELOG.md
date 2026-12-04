@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New `asta pathways` commands and a `build-pathway` skill for Asta
+  Pathways: turn a gene list or an omics result into a request for the pathway
+  builder, check it against the builder's schema, submit it, follow its
+  progress, and open the finished causal graph in the Causal UI. Builds spend
+  credits: `asta pathways credits` shows the balance, `submit` and `edit`
+  show what is available first and warn when a job has no budget
+  (`config_override.cost_budget_usd`, or `edit --budget`), and `status` shows
+  what a job has used. A refused job prints the server's message and numbers.
+  The commands go through the Asta gateway with the Asta login;
+  `ASTA_PATHWAYS_VIEWER_URL` overrides the Causal UI that links point to.
+
 - The autodiscovery skill's local workflow gives a pip install for machines
   without uv, says where a local run's results are, and corrects its
   `--dedupe` note.
