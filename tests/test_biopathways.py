@@ -493,7 +493,11 @@ class TestCredits:
         server.routes[("GET", "/api/credits")] = (200, credits)
         server.routes[("POST", "/api/jobs")] = answer or (
             201,
-            {"id": "job-1", "status": "queued", "url": ""},
+            {
+                "id": "job-1",
+                "status": "queued",
+                "url": "http://upstream.example/api/jobs/job-1",
+            },
         )
 
     def _request_file(self, tmp_path, request=REQUEST):
@@ -553,7 +557,11 @@ class TestCredits:
         assert r.exit_code == 0
         assert "Available credits: 840" in r.stderr
         assert "Warning" not in r.stderr
-        assert json.loads(r.stdout)["id"] == "job-1"
+        assert json.loads(r.stdout) == {
+            "id": "job-1",
+            "status": "queued",
+            "viewer_url": f"{VIEWER}/?job=job-1",
+        }
         sent = json.loads(self._posted(server)[0].data)
         assert sent["config_override"]["cost_budget_usd"] == 250
 
@@ -661,6 +669,7 @@ class TestCredits:
         r = self._run("edit", "job-1", "merge the APP nodes", "--budget", "20")
         assert r.exit_code == 0
         assert "Available credits: 840" in r.stderr and "Warning" not in r.stderr
+        assert "url" not in json.loads(r.stdout)
         sent = json.loads(self._posted(server)[0].data)
         assert sent["config_override"]["cost_budget_usd"] == 20
 

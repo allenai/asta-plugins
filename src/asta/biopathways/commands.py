@@ -87,6 +87,18 @@ def _show_balance(client: BiopathwaysClient) -> None:
         _note(f"Available credits: {credits['available']}")
 
 
+def _submitted(client: BiopathwaysClient, job: dict[str, Any]) -> dict[str, Any]:
+    """What to print for a job just submitted: its id, status and Causal UI link.
+
+    The server's own `url` for the job is left out. It names the host that
+    answered, which is not the address this client reaches the job at.
+    """
+    return {
+        **{k: v for k, v in job.items() if k != "url"},
+        "viewer_url": client.viewer_link(job["id"]) if client.viewer_url else None,
+    }
+
+
 def _has_budget(request: dict[str, Any]) -> bool:
     override = request.get("config_override")
     return isinstance(override, dict) and override.get(BUDGET_KEY) is not None
@@ -312,8 +324,7 @@ def submit(request_file):
         raise
     except Exception as e:
         raise _error(e)
-    job["viewer_url"] = client.viewer_link(job["id"]) if client.viewer_url else None
-    _echo_json(job)
+    _echo_json(_submitted(client, job))
 
 
 @biopathways.command()
@@ -484,5 +495,4 @@ def edit(job_id, instruction, budget):
         raise
     except Exception as e:
         raise _error(e)
-    job["viewer_url"] = client.viewer_link(job["id"]) if client.viewer_url else None
-    _echo_json(job)
+    _echo_json(_submitted(client, job))
