@@ -13,53 +13,66 @@ if [[ ! -f "$workflow" ]]; then
   echo "Missing $workflow. Add the workspace docs workflow before running cloud setup." >&2
   exit 1
 fi
-ref=$(sed -nE "s|^[[:space:]]*uses:[[:space:]]*['\"]?allenai/asta-plugins/\.github/workflows/workspace-quarto-site\.yml@([^[:space:]'\"#]+)['\"]?[[:space:]]*(#.*)?$|\1|p" "$workflow")
+# Bootstrap before Asta is installed. See WORKFLOW_LINE in src/asta/commands/workspace.py.
+ref=$(sed -nE "s|^[[:space:]]*uses:[[:space:]]*(['\"]?)allenai/asta-plugins/\.github/workflows/workspace-quarto-site\.yml@([A-Za-z0-9._/-]+)\1[[:space:]]*(#.*)?$|\2|p" "$workflow")
 if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format "refs/heads/$ref"; then
   echo "Expected one uses: allenai/asta-plugins/.github/workflows/workspace-quarto-site.yml@<ref> in $workflow." >&2
   exit 1
 fi
 
 QUARTO_VERSION="${QUARTO_VERSION:-1.7.29}"  # Keep in step with the asta image.
-sudo_() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+sudo_() { if ((EUID == 0)); then "$@"; else sudo -H "$@"; fi; }
 
-export UV_TOOL_BIN_DIR="$HOME/.local/bin"
-export PATH="$UV_TOOL_BIN_DIR:$PATH"
-if ! command -v uv >/dev/null 2>&1; then
-  curl -fsSL https://astral.sh/uv/install.sh | UV_INSTALL_DIR="$UV_TOOL_BIN_DIR" UV_NO_MODIFY_PATH=1 sh
+tool_dir=/opt/asta-workspace
+bin_dir=/usr/local/bin
+export PATH="$bin_dir:$PATH"
+
+# Install outside the setup user's home so a new agent shell can run Asta.
+uv_bin=uv
+if ! sudo_ sh -c 'command -v uv >/dev/null'; then
+  uv_bin="$tool_dir/uv/uv"
+  if [[ ! -x "$uv_bin" ]]; then
+    curl -fsSL https://astral.sh/uv/0.13.13/install.sh |
+      sudo_ env UV_UNMANAGED_INSTALL="$tool_dir/uv" sh
+  fi
 fi
-uv tool install --force "git+https://github.com/allenai/asta-plugins.git@$ref"
+sudo_ env UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
+  UV_PYTHON_INSTALL_DIR="$tool_dir/python" "$uv_bin" tool install --force \
+  "asta @ https://github.com/allenai/asta-plugins/archive/$ref.tar.gz"
 
 packages=()
 command -v make >/dev/null 2>&1 || packages+=(make)
-command -v gh >/dev/null 2>&1 || packages+=(gh)
 if [[ -d "${PAPER_DIR:-paper}" ]] && { ! command -v latexmk >/dev/null 2>&1 || ! command -v pdflatex >/dev/null 2>&1; }; then
   packages+=(latexmk texlive-latex-extra texlive-fonts-recommended)
 fi
 if ((${#packages[@]})); then
   sudo_ apt-get update -qq
-  sudo_ apt-get install -y --no-install-recommends "${packages[@]}"
+  sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
 fi
 
-install_quarto() (
-  arch=$(dpkg --print-architecture)
-  deb="quarto-${QUARTO_VERSION}-linux-${arch}.deb"
+install_deb() (
+  url=$1
   tmp=$(mktemp -d)
   trap 'rm -rf -- "$tmp"' EXIT
-  curl -fsSLo "$tmp/$deb" "https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/$deb"
-  sudo_ dpkg -i "$tmp/$deb"
+  deb="$tmp/${url##*/}"
+  curl -fsSLo "$deb" "$url"
+  sudo_ dpkg -i "$deb"
 )
 
+arch=$(dpkg --print-architecture)
+if ! command -v gh >/dev/null 2>&1; then
+  gh_version=2.106.1
+  install_deb "https://github.com/cli/cli/releases/download/v${gh_version}/gh_${gh_version}_linux_${arch}.deb"
+fi
+
 if ! command -v quarto >/dev/null 2>&1; then
-  install_quarto
+  install_deb "https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/quarto-${QUARTO_VERSION}-linux-${arch}.deb"
 fi
 
 asta --version
-quarto --version
-gh --version
-
-# Cloud setup and agent commands can run in separate Bash shells.
-# shellcheck disable=SC2016
-path_setup='case "$PATH" in "$HOME/.local/bin"|"$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac'
-if ! grep -Fxq -- "$path_setup" "$HOME/.bashrc" 2>/dev/null; then
-  printf '\n%s\n' "$path_setup" >> "$HOME/.bashrc"
+quarto_version=$(quarto --version)
+if [[ "$quarto_version" != "$QUARTO_VERSION" ]]; then
+  echo "Using existing Quarto $quarto_version. Cloud setup expects $QUARTO_VERSION." >&2
 fi
+printf 'Quarto %s\n' "$quarto_version"
+gh --version

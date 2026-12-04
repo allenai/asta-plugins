@@ -17,7 +17,7 @@ Manage the writing/docs side of a research project: scaffold infrastructure as n
 Give the user a web URL for the rendered work. Two URL sources, pick based on your context:
 
 - **Local agent** (host, local dev container, or Codespace — the user can reach your port): run `make preview` in the background. Pass the URL Quarto prints (localhost on host/dev container; Codespaces-forwarded URL in a Codespace).
-- **Headless agent** (no user-reachable port): push the branch (see **Save**), then fetch the deployed URL from GitHub Pages CI. Use `make deployed-url` or the deployment comment on the PR when using a [cloud coding agent](#cloud-coding-agents-claude-code-on-the-web-codex).
+- **Headless agent** (no user-reachable port): push the branch (see **Save**), then use `make deployed-url` to fetch the GitHub Pages URL. [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex) can also read it in the PR deployment comment.
 
 
 Run `asta workspace what-changed [ref]` and share the page.
@@ -48,13 +48,21 @@ Before opening any workspace PR, both local and headless agents run `make check`
 2. If `make check` passed and moved the pin, commit only that change as its own commit: `git commit -m "Move workspace pin to asta-plugins@<release>" -- .github/workflows/docs.yml`.
 3. If `make check` failed after moving the pin, leave the move uncommitted and run it again on the old release, pinned by commit so sync leaves it alone. Resolve the old release's commit with `git ls-remote https://github.com/allenai/asta-plugins.git 'refs/tags/<old release>^{}'`; if that exact peeled ref is absent, use `git ls-remote https://github.com/allenai/asta-plugins.git 'refs/tags/<old release>'` for a lightweight tag. Require one full 40-hex SHA before replacing the ref in `docs.yml`, then run `make check`. If that passes, the new release broke the build: commit the SHA pin as its own commit and say in the PR that the pin holds the old release and why. If it fails too, the new release isn't the cause: `git checkout -- .github/workflows/docs.yml` restores the old release (no pin commit has been made); fix the build and repeat the check before opening the PR.
 
-For a headless agent (the user only sees results via deployed URL):
+For a headless agent (the user only sees results via deployed URL), bootstrap
+`main` first if the repo is empty. Follow [repo setup](workflows/repo-setup.md),
+including its managed settings, private Pages check and initial-history
+reconciliation. On a repo with no commits, the first branch pushed becomes the
+default. Establish `main` before pushing a feature or Pages branch. A README
+created on GitHub has its own history. Fetch and merge it into an existing local
+workspace, preserving the workspace's files and commits. Never force-push past it.
 
-- For Claude Code on the web or Codex Cloud, follow [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex) for PR creation and preview links.
-- **Bootstrap `main` if the repo is empty.** Follow [repo setup](workflows/repo-setup.md), including its managed settings, private Pages check and initial-history reconciliation. On a repo with no commits, the first branch pushed becomes the default — establish `main` before pushing a feature or Pages branch. A README created on GitHub has its own history; fetch and merge it into an existing local workspace before pushing, preserving the workspace's files and commits. Never force-push past it.
-- First save: keep the pin current (above), then `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill`, then `make deployed-url` and report the URL.
-- Subsequent saves: `git push`, `make deployed-url`.
-- After explicit merge approval: `gh pr merge`, `make deployed-url`.
+In Claude Code on the web or Codex Cloud, follow [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex)
+for PR creation and preview links. For a headless session with authenticated
+`gh` and GraphQL access, use these commands:
+
+- On the first save, keep the pin current (above), then run `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill` and `make deployed-url`. Report the URL.
+- On subsequent saves, run `git push` and `make deployed-url`.
+- After explicit merge approval, run `gh pr merge` and `make deployed-url`.
 
 Don't merge a PR without explicit user approval.
 
@@ -182,46 +190,52 @@ Copy `assets/devcontainer.json` to `.devcontainer/devcontainer.json`. If the pro
 
 For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
 `scripts/cloud-setup.sh` and commit it. Run it in a Debian or Ubuntu checkout
-with root or sudo access. It installs the Asta CLI at the upstream ref in
-`.github/workflows/docs.yml`, plus any missing Quarto, `make` and `gh`.
+with Git, `curl` and root or sudo access. It installs the Asta CLI at the
+upstream ref in `.github/workflows/docs.yml` into `/usr/local/bin`, plus any
+missing Quarto, `make` and `gh`.
 It installs a basic LaTeX toolchain when `paper/` exists. Set `PAPER_DIR`
 relative to the repository root for a different paper location. Add any extra
 TeX packages your paper needs to the environment. Workspace commands run
 without Asta gateway credentials.
 
-- **Claude Code on the web.** Merge `assets/claude-settings.json` into
-  `.claude/settings.json` and commit it to enable `asta-tools`. Connect GitHub
-  to the workspace and attach the public `allenai/asta-plugins` repository to
-  the session so the [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy)
-  allows the pinned source archive. In the session, run `bash scripts/cloud-setup.sh`
-  from the workspace checkout. For an already-running shell, run
-  `export PATH="$HOME/.local/bin:$PATH"` before `make check`.
-- **Codex Cloud.** Merge `assets/AGENTS.md` into the repo's `AGENTS.md`.
-  From the workspace checkout, use Node.js 22 or later to run
-  `npx --yes skills add allenai/asta-plugins --agent codex --skill workspace --yes`
-  and commit `AGENTS.md` and the resulting `.agents/skills/workspace/` files.
-  Connect GitHub to the workspace. In the [cloud environment](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup),
-  set the Install script to `bash scripts/cloud-setup.sh`, test the setup and
-  publish it. In [Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup),
-  use the same command as the manual setup script. Setup saves the Asta binary
-  path in `~/.bashrc` for the agent phase. If the workflow pin changes on the
-  task branch, rerun setup from that checkout.
-- **Network.** Allow GitHub and its source and release asset hosts, PyPI and
-  the system's apt mirrors. Allow `astral.sh` when setup needs to install uv.
-  The agent needs access to the pinned `asta-plugins` source archive when
-  `make check` fetches the shared rules and extensions.
+Copy the contents of `plugins/asta-tools/skills/workspace/` from an
+`asta-plugins` checkout at the workflow ref to the agent's `workspace/` skill
+directory below and commit the files. Refresh the copy when you change the
+workflow pin. To use one copy for both agents, commit it at
+`.agents/skills/workspace/` and symlink `.claude/skills/workspace` to
+`../../.agents/skills/workspace`.
+
+- **Claude Code on the web.** Commit the [project skill](https://code.claude.com/docs/en/skills#choose-where-skills-load)
+  at `.claude/skills/workspace/` and merge `assets/CLAUDE.md` into `CLAUDE.md`.
+  Connect GitHub to the workspace. Start the session with the workspace as its
+  working repository and attach the public `allenai/asta-plugins` repository
+  so the [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy)
+  allows the pinned source archive. The `CLAUDE.md` template tells the agent
+  to run `bash scripts/cloud-setup.sh` from the workspace checkout.
+- **Codex Cloud.** Commit the [project skill](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
+  at `.agents/skills/workspace/` and merge `assets/AGENTS.md` into `AGENTS.md`.
+  Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
+  to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
+  command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
+  If the workflow pin changes on the task branch, rerun setup from that checkout.
+- **Network.** Allow GitHub (`github.com`, `codeload.github.com` and
+  `release-assets.githubusercontent.com`), `pypi.org`, `files.pythonhosted.org`
+  and the system's apt mirrors. Allow `astral.sh` when setup needs to install uv.
+  Setup and `make check` both fetch the pinned `asta-plugins` source archive.
 
 Run `make check` and use the product's GitHub integration to open the PR once
 the user has authorized the push. Read the **Preview** link from the PR's
-deployment comment in GitHub once CI publishes it. In Claude Code, the
-built-in GitHub proxy also supports reading that comment through REST:
+[workspace deploy comment](https://github.com/allenai/asta-plugins/blob/main/.github/workflows/workspace-quarto-site.yml)
+once CI publishes it. In an Anthropic-hosted Claude Code session with the
+[built-in GitHub proxy](https://code.claude.com/docs/en/cloud-environments#work-with-github-issues-and-pull-requests),
+`gh api` uses the session's injected credentials to read comments via REST.
+Use the workspace owner, repository name and PR number in this command.
 
 ```bash
 gh api "repos/OWNER/REPO/issues/PR/comments" --paginate \
-  --jq '.[] | select(.body | startswith("📄 Preview:")) | .body'
+  --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("📄 Preview:"))) | .body'
 ```
 
-Use the workspace owner, repository name and PR number in that command.
 `make deployed-url` also works where `gh` is authenticated and has GraphQL
 access. Codex Cloud (Legacy) removes setup secrets before the agent phase,
 so a `GH_TOKEN` stored as a setup secret is unavailable to preview commands.
