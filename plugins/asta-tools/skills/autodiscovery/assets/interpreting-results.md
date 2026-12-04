@@ -3,18 +3,19 @@
 The outcome of an auto-discovery run is a set of experiment (node) descriptions: the hypothesis, generated code, and outcome.
 These are in machine-readable form and need summarization for the user. Note the following definitions:
 
-- **Surprise**: A normalized surprisal score. Higher = more surprising relative to the prior belief.
-- **Prior/Posterior**: Mean of the prior and posterior belief distributions. A large shift indicates the experiment changed the model's beliefs significantly.
-- **is_surprising**: Boolean flag set when surprise exceeds the configured threshold.
+- **`prior` / `posterior`**: how likely the hypothesis looked before and after the experiment (0 to 1). A large shift means the experiment changed the model's beliefs. In `mcts_nodes.json` these are objects; use their `mean`.
+- **`belief_change`**: posterior minus prior.
+- **Surprising**: true when the shift is large enough to count as a surprise. It is the `surprisal` column in `mcts_nodes.csv` and `surprising` in `mcts_nodes.json`.
+- **`success`**: whether the experiment ran to a result.
 
 ## Presenting Results
 
 When showing results to the user:
-2. Inspect the structured output for summarization
-3. Present results in a clean, readable format
-4. Give some high-level statistics (attempted/failed runs)
+1. Read `mcts_nodes.csv` in the run's output directory
+2. Give some high-level statistics: experiments run, and how many have `success` false
 3. Summarize a few of the most surprising experiments
-4. Offer to drill deeper into specific runs or experiments
+4. Point the user to `report/index.html`
+5. Offer to drill deeper into specific experiments
 
 When showing experiment details, focus on the hypothesis, analysis, and review fields. Show code and code_output only if specifically asked.
 

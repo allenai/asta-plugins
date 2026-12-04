@@ -34,14 +34,28 @@ Use the help output as the source of truth for available subcommands, flags, and
 
 ## Configuring a run
 
-The CLI requires, at a minimum, the following information:
+Required:
 
-- A name for the run (`--name`)
 - One or more datasets (`<path> ...`)
-- An overall description (`--description` or a `--dataset_description` for each dataset)
-- A high-level guidance to steer exploration (`--intent`)
-- Experiment parameters (`--n_experiments`, `--n_threads`)
-- An output directory (`--out_dir`)
+- A model (`--model`, see Credentials)
+- The number of experiments (`--n_experiments`)
+- An output directory (`--out_dir`). Use a new one for each run.
+
+Always set these too, since they steer the run:
+
+- A name (`--name`)
+- A description of the data (`--description`, or a `--dataset_description` for each dataset)
+- What to explore (`--intent`)
+
+Send the output to a log file so the run can be watched and searched:
+
+```bash
+auto-discovery --name "plant growth" \
+  --description "120 plants: fertilizer (g), water (ml), site and height (cm)." \
+  --intent "Do fertilizer and water affect height?" \
+  --model openai/gpt-6-luna --n_experiments 5 \
+  --out_dir runs/plant-growth data/plants.csv > runs/plant-growth.log 2>&1
+```
 
 When helping the user build configuration:
 
@@ -79,4 +93,10 @@ export VERTEXAI_LOCATION=global
 - `[CodeExecutor] Success: False` in the log is a failed attempt, not a failed experiment. The model sees the error and tries again.
 
 ## Result Summarization
+The run writes to `--out_dir`:
+
+- `mcts_nodes.csv`: one row per experiment.
+- `mcts_nodes.json`: the same experiments with code and output, plus a first entry for loading the data that is not an experiment.
+- `report/index.html`: a report the user can open in a browser.
+
 See `assets/interpreting-results.md` for instructions on how to report a result back to the user
