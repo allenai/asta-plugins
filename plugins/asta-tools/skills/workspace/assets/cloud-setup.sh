@@ -25,13 +25,6 @@ if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format "refs/heads/$r
   exit 1
 fi
 
-default_quarto=1.7.29  # Keep in step with the asta image.
-QUARTO_VERSION="${QUARTO_VERSION:-$default_quarto}"
-if [[ ! "$QUARTO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo 'Set QUARTO_VERSION to an exact release version, such as 1.7.29.' >&2
-  exit 1
-fi
-
 uv_version=0.13.13
 gh_version=2.106.1
 arch=$(dpkg --print-architecture)
@@ -91,6 +84,37 @@ download "https://github.com/allenai/asta-plugins/archive/$ref.tar.gz" "$archive
 UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
   UV_PYTHON_INSTALL_DIR="$tool_dir/python" uv tool install --force "$archive"
 
+# Use the installed CLI's YAML dependency so only the workspace job selects Quarto.
+workflow_quarto=$("$tool_dir/tools/asta/bin/python" - "$workflow" "$ref" <<'PY'
+import sys
+from pathlib import Path
+
+import yaml
+
+workflow, ref = sys.argv[1:]
+source = f"allenai/asta-plugins/.github/workflows/workspace-quarto-site.yml@{ref}"
+try:
+    jobs = yaml.load(Path(workflow).read_text(), Loader=yaml.BaseLoader)["jobs"]
+    (job,) = (job for job in jobs.values() if job.get("uses") == source)
+    print(job.get("with", {}).get("quarto-version", ""))
+except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError):
+    sys.exit(f"Expected one workspace workflow job with valid inputs in {workflow}.")
+PY
+)
+default_quarto=1.7.29  # Keep in step with the asta image.
+if [[ "$workflow_quarto" == release ]]; then
+  workflow_quarto=
+fi
+if [[ -n "$workflow_quarto" && -n "${QUARTO_VERSION:-}" && "$workflow_quarto" != "$QUARTO_VERSION" ]]; then
+  echo "QUARTO_VERSION=$QUARTO_VERSION conflicts with with.quarto-version=$workflow_quarto in $workflow." >&2
+  exit 1
+fi
+QUARTO_VERSION="${workflow_quarto:-${QUARTO_VERSION:-$default_quarto}}"
+if [[ ! "$QUARTO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "Use an exact Quarto release in $workflow or QUARTO_VERSION, such as 1.7.29." >&2
+  exit 1
+fi
+
 packages=()
 command -v make >/dev/null 2>&1 || packages+=(make)
 if [[ -d "${PAPER_DIR:-paper}" ]] && { ! command -v latexmk >/dev/null 2>&1 || ! command -v pdflatex >/dev/null 2>&1; }; then
@@ -110,10 +134,17 @@ if ! command -v gh >/dev/null 2>&1; then
   install -m 0755 "$download_dir/$gh_asset/bin/gh" "$bin_dir/gh"
 fi
 
-if [[ "$(quarto --version 2>/dev/null)" != "$QUARTO_VERSION" ]]; then
+quarto_matches() {
+  local version
+  version=$("$1" --version 2>/dev/null) && [[ "$version" == "$QUARTO_VERSION" ]]
+}
+
+if ! quarto_matches quarto; then
   quarto_dir="$tool_dir/quarto-$QUARTO_VERSION"
-  if [[ ! -x "$quarto_dir/bin/quarto" ]]; then
-    (
+  (
+    # Serialize repair and publication so concurrent setups reuse a valid install.
+    flock 9
+    if ! quarto_matches "$quarto_dir/bin/quarto"; then
       staging_dir=$(mktemp -d "$tool_dir/quarto.XXXXXXXX")
       trap 'rm -rf -- "$staging_dir"' EXIT
       release_url="https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION"
@@ -127,13 +158,19 @@ if [[ "$(quarto --version 2>/dev/null)" != "$QUARTO_VERSION" ]]; then
       fi
       verify_sha256 "$tarball" "$quarto_sha"
       tar -xf "$tarball" -C "$staging_dir" --strip-components=1
-      [[ "$("$staging_dir/bin/quarto" --version)" == "$QUARTO_VERSION" ]]
-      if ! mv -nT "$staging_dir" "$quarto_dir" && [[ ! -x "$quarto_dir/bin/quarto" ]]; then
+      if ! quarto_matches "$staging_dir/bin/quarto"; then
+        echo "The Quarto $QUARTO_VERSION archive does not contain a usable installation." >&2
         exit 1
       fi
-    )
-  fi
-  ln -sfnT "$quarto_dir/bin/quarto" "$bin_dir/quarto"
+      rm -rf -- "$quarto_dir"
+      mv -T "$staging_dir" "$quarto_dir"
+    fi
+    if ! quarto_matches "$quarto_dir/bin/quarto"; then
+      echo "Quarto $QUARTO_VERSION is unusable at $quarto_dir/bin/quarto." >&2
+      exit 1
+    fi
+    ln -sfnT "$quarto_dir/bin/quarto" "$bin_dir/quarto"
+  ) 9>"$tool_dir/quarto-$QUARTO_VERSION.lock"
 fi
 
 asta --version

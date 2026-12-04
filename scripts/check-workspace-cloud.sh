@@ -15,7 +15,36 @@ skill="$source_root/plugins/asta-tools/skills/workspace"
 assets="$skill/assets"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-mkdir -p "$scratch/home" "$scratch/workspace"
+mkdir -p "$scratch/home" "$scratch/workspace" "$scratch/bin" "$scratch/python"
+checkout_archive="$scratch/asta-plugins.tar.gz"
+git -C "$source_root" archive --format=tar.gz --prefix="asta-plugins-$source_ref/" \
+  --output="$checkout_archive" "$source_ref"
+archive_url="https://github.com/allenai/asta-plugins/archive/$source_ref.tar.gz"
+
+# Serve the exact checkout to setup and workspace sync, including synthetic PR merges.
+cat > "$scratch/bin/curl" <<'CURL'
+#!/usr/bin/env bash
+if [[ $# == 4 && "$1" == -fsSL && "$2" == --output && "$4" == "$CHECKOUT_ARCHIVE_URL" ]]; then
+  exec cp "$CHECKOUT_ARCHIVE" "$3"
+fi
+exec "$REAL_CURL" "$@"
+CURL
+chmod +x "$scratch/bin/curl"
+cat > "$scratch/python/sitecustomize.py" <<'PY'
+import os
+from pathlib import Path
+from urllib import request
+
+urlopen = request.urlopen
+
+def checkout_urlopen(url, *args, **kwargs):
+    if url == os.environ["CHECKOUT_ARCHIVE_URL"]:
+        url = Path(os.environ["CHECKOUT_ARCHIVE"]).as_uri()
+    return urlopen(url, *args, **kwargs)
+
+request.urlopen = checkout_urlopen
+PY
+
 cd "$scratch/workspace"
 git init -q
 mkdir -p .github/workflows scripts "$skills_dir"
@@ -28,6 +57,14 @@ if [[ "$(grep -Fc "workspace-quarto-site.yml@$source_ref" .github/workflows/docs
   echo "Could not pin the workspace fixture to $source_ref." >&2
   exit 1
 fi
+quarto_version=1.7.29
+if [[ "$1" == claude ]]; then
+  quarto_version=1.7.31
+  printf '    with:\n      quarto-version: "%s"\n' "$quarto_version" >> .github/workflows/docs.yml
+  broken_quarto="$scratch/home/.local/share/asta-workspace/quarto-$quarto_version/bin"
+  mkdir -p "$broken_quarto"
+  touch "$broken_quarto/quarto"
+fi
 cp "$assets/Makefile.managed" Makefile
 cp "$assets/gitignore" .gitignore
 printf 'project:\n  type: website\n' > _quarto.yml
@@ -35,22 +72,35 @@ printf '%s\n' '---' 'title: Cloud workspace smoke test' '---' > index.qmd
 git add .github .gitignore scripts "$skills_dir" "$instructions" Makefile _quarto.yml index.qmd
 
 # Use a fresh home and shell with no Asta or GitHub credentials.
-clean_shell=(env -i "HOME=$scratch/home" "PATH=$PATH" CI=true bash --noprofile --norc -eu)
+clean_shell=(
+  env -i "HOME=$scratch/home" "PATH=$scratch/bin:$PATH" CI=true
+  "CHECKOUT_ARCHIVE=$checkout_archive" "CHECKOUT_ARCHIVE_URL=$archive_url" "REAL_CURL=$(command -v curl)"
+  bash --noprofile --norc -eu
+)
 
 # Codex runs setup before the agent phase. Claude runs it in the agent session.
 if [[ "$1" == codex ]]; then
   "${clean_shell[@]}" scripts/cloud-setup.sh
 fi
-"${clean_shell[@]}" -s -- "$1" "$expected_version" <<'AGENT_SHELL'
+"${clean_shell[@]}" -s -- "$1" "$expected_version" "$quarto_version" "$scratch/python" <<'AGENT_SHELL'
 if [[ "$1" == claude ]]; then
   bash scripts/cloud-setup.sh
 fi
 export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
 test "$(command -v asta)" = "$HOME/.local/share/asta-workspace/bin/asta"
 test "$(asta --version)" = "asta, version $2"
-make check
+test "$(quarto --version)" = "$3"
+PYTHONPATH="$4" make check
+if [[ "$1" == claude ]]; then
+  if QUARTO_VERSION=1.7.29 bash scripts/cloud-setup.sh > conflict.log 2>&1; then
+    echo 'Expected setup to reject a Quarto override that conflicts with CI.' >&2
+    exit 1
+  fi
+  grep -F 'QUARTO_VERSION=1.7.29 conflicts with with.quarto-version=1.7.31' conflict.log
+fi
 AGENT_SHELL
 
 test -s .asta/cache/workspace.mk
+cmp "$checkout_archive" .asta/cache/archives/*
 test -s _site/index.html
 git diff --exit-code

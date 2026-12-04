@@ -192,12 +192,12 @@ For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
 `scripts/cloud-setup.sh` and commit it. Run it as the agent's user in a Debian
 or Ubuntu checkout on amd64 or arm64 with Git and `curl`. Setup uses sudo only
 when it needs to install system packages. It installs the Asta CLI at the upstream ref in
-`.github/workflows/docs.yml` and selects the Quarto release used in the Asta
-image by default. For matching cloud and CI renders, set the workflow job's
-`with.quarto-version` to `"1.7.29"`. If you choose a different exact release,
-set both `with.quarto-version` and the cloud environment's `QUARTO_VERSION`
-to that version. The reusable workflow uses the current Quarto release when
-`with.quarto-version` is omitted. Setup also installs `make` and `gh` if missing.
+`.github/workflows/docs.yml`. For matching cloud and CI renders, set an exact
+release in the workspace job's `with.quarto-version`, such as `"1.7.29"`.
+Setup uses that release and rejects a conflicting `QUARTO_VERSION`. When the
+input is omitted or set to `release`, setup uses `QUARTO_VERSION` or falls back
+to the Asta image's Quarto release, while CI uses the current release.
+Setup also installs `make` and `gh` if missing.
 It installs a basic LaTeX toolchain when `paper/` exists. Set `PAPER_DIR`
 relative to the repository root for a different paper location. Add any extra
 TeX packages your paper needs to the environment. Workspace commands run
