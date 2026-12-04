@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The autodiscovery skill's local workflow gives a pip install for machines
+  without uv, says where a local run's results are, and corrects its
+  `--dedupe` note.
+
 - The autodiscovery skill's local workflow is updated for `asta-autodiscovery`
   2.0.1: runs call `auto-discovery` directly (`scripts/run_relaxed.py` is
   removed), the install no longer pins Python 3.13, and `--model` is required.
