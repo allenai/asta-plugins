@@ -4,7 +4,7 @@ The outcome of an auto-discovery run is a set of experiment (node) descriptions:
 These are in machine-readable form and need summarization for the user. Note the following definitions:
 
 - **`prior` / `posterior`**: how likely the hypothesis looked before and after the experiment (0 to 1). A large shift means the experiment changed the model's beliefs. In `mcts_nodes.json` these are objects; use their `mean`.
-- **`belief_change`**: posterior minus prior.
+- **`belief_change`**: the size of the shift between prior and posterior. `belief_dir` says whether belief went up (`pos`) or down (`neg`).
 - **Surprising**: true when the shift is large enough to count as a surprise. It is the `surprisal` column in `mcts_nodes.csv` and `surprising` in `mcts_nodes.json`.
 - **`success`**: whether the experiment ran to a result.
 
