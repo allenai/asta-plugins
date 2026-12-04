@@ -189,14 +189,27 @@ Copy `assets/devcontainer.json` to `.devcontainer/devcontainer.json`. If the pro
 ### Cloud coding agents (Claude Code on the web, Codex)
 
 For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
-`scripts/cloud-setup.sh` and commit it. Run it in a Debian or Ubuntu checkout
-with Git, `curl` and root or sudo access. It installs the Asta CLI at the
-upstream ref in `.github/workflows/docs.yml` into `/usr/local/bin`, plus any
-missing Quarto, `make` and `gh`.
+`scripts/cloud-setup.sh` and commit it. Run it as the agent's user in a Debian
+or Ubuntu checkout with Git and `curl`. Setup uses sudo only when it needs to
+install system packages. It installs the Asta CLI at the upstream ref in
+`.github/workflows/docs.yml` and selects the Quarto release used in the Asta
+image. The reusable workflow defaults to the current Quarto release. To use
+the same version in the cloud and in CI, set the workflow job's
+`with.quarto-version` and the cloud environment's `QUARTO_VERSION` to the same
+exact release. Setup also installs `make` and `gh` if missing.
 It installs a basic LaTeX toolchain when `paper/` exists. Set `PAPER_DIR`
 relative to the repository root for a different paper location. Add any extra
 TeX packages your paper needs to the environment. Workspace commands run
 without Asta gateway credentials.
+
+Prepend the tools directory in each fresh shell that runs workspace commands.
+The setup script installs into the home directory of the user that runs it.
+If environment setup and agent commands run as different users, run setup from
+the agent checkout before running `make check`.
+
+```bash
+export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
+```
 
 Copy the contents of `plugins/asta-tools/skills/workspace/` from an
 `asta-plugins` checkout at the workflow ref to the agent's `workspace/` skill

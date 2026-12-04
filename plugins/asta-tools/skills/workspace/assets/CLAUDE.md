@@ -1,7 +1,9 @@
 # Asta workspace
 
 Use the `workspace` skill in `.claude/skills/workspace/` to edit, render, check
-and save this project. In a new Claude Code cloud session, run
+and save this project. In each fresh shell for workspace commands, first run
+`export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"`. In a new Claude
+Code cloud session, run
 `bash scripts/cloud-setup.sh` from this checkout before the first `make check`.
 Rerun setup if the workspace workflow pin changes.
 

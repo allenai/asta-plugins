@@ -2,6 +2,11 @@
 # Provision a Debian/Ubuntu cloud session for an Asta workspace checkout.
 set -euo pipefail
 
+if ((EUID == 0)) && [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+  echo 'Run cloud-setup.sh without sudo, as the user that will run make check.' >&2
+  exit 1
+fi
+
 if ! root=$(git rev-parse --show-toplevel 2>/dev/null); then
   echo 'Run cloud-setup.sh from the workspace Git checkout.' >&2
   exit 1
@@ -21,24 +26,28 @@ if [[ ! "$ref" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format "refs/heads/$r
 fi
 
 QUARTO_VERSION="${QUARTO_VERSION:-1.7.29}"  # Keep in step with the asta image.
+if [[ ! "$QUARTO_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo 'Set QUARTO_VERSION to an exact release version, such as 1.7.29.' >&2
+  exit 1
+fi
 sudo_() { if ((EUID == 0)); then "$@"; else sudo -H "$@"; fi; }
 
-tool_dir=/opt/asta-workspace
-bin_dir=/usr/local/bin
+tool_dir="$HOME/.local/share/asta-workspace"
+bin_dir="$tool_dir/bin"
+mkdir -p "$bin_dir"
 export PATH="$bin_dir:$PATH"
 
-# Install outside the setup user's home so a new agent shell can run Asta.
-uv_bin=uv
-if ! sudo_ sh -c 'command -v uv >/dev/null'; then
-  uv_bin="$tool_dir/uv/uv"
-  if [[ ! -x "$uv_bin" ]]; then
-    curl -fsSL https://astral.sh/uv/0.13.13/install.sh |
-      sudo_ env UV_UNMANAGED_INSTALL="$tool_dir/uv" sh
-  fi
+if ! command -v uv >/dev/null 2>&1; then
+  curl -fsSL https://astral.sh/uv/0.13.13/install.sh |
+    env UV_UNMANAGED_INSTALL="$bin_dir" sh
 fi
-sudo_ env UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
-  UV_PYTHON_INSTALL_DIR="$tool_dir/python" "$uv_bin" tool install --force \
-  "asta @ https://github.com/allenai/asta-plugins/archive/$ref.tar.gz"
+
+download_dir=$(mktemp -d)
+trap 'rm -rf -- "$download_dir"' EXIT
+archive="$download_dir/asta.tar.gz"
+curl -fsSLo "$archive" "https://github.com/allenai/asta-plugins/archive/$ref.tar.gz"
+UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
+  UV_PYTHON_INSTALL_DIR="$tool_dir/python" uv tool install --force "$archive"
 
 packages=()
 command -v make >/dev/null 2>&1 || packages+=(make)
@@ -46,33 +55,39 @@ if [[ -d "${PAPER_DIR:-paper}" ]] && { ! command -v latexmk >/dev/null 2>&1 || !
   packages+=(latexmk texlive-latex-extra texlive-fonts-recommended)
 fi
 if ((${#packages[@]})); then
-  sudo_ apt-get update -qq
-  sudo_ env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+  sudo_ /usr/bin/apt-get update -qq
+  sudo_ /usr/bin/env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y --no-install-recommends "${packages[@]}"
 fi
-
-install_deb() (
-  url=$1
-  tmp=$(mktemp -d)
-  trap 'rm -rf -- "$tmp"' EXIT
-  deb="$tmp/${url##*/}"
-  curl -fsSLo "$deb" "$url"
-  sudo_ dpkg -i "$deb"
-)
 
 arch=$(dpkg --print-architecture)
 if ! command -v gh >/dev/null 2>&1; then
   gh_version=2.106.1
-  install_deb "https://github.com/cli/cli/releases/download/v${gh_version}/gh_${gh_version}_linux_${arch}.deb"
+  deb="$download_dir/gh.deb"
+  curl -fsSLo "$deb" "https://github.com/cli/cli/releases/download/v${gh_version}/gh_${gh_version}_linux_${arch}.deb"
+  sudo_ /usr/bin/dpkg -i "$deb"
 fi
 
-if ! command -v quarto >/dev/null 2>&1; then
-  install_deb "https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/quarto-${QUARTO_VERSION}-linux-${arch}.deb"
+if [[ "$(quarto --version 2>/dev/null)" != "$QUARTO_VERSION" ]]; then
+  quarto_dir="$tool_dir/quarto-$QUARTO_VERSION"
+  if [[ ! -x "$quarto_dir/bin/quarto" ]]; then
+    (
+      staging_dir=$(mktemp -d "$tool_dir/quarto.XXXXXXXX")
+      trap 'rm -rf -- "$staging_dir"' EXIT
+      tarball="$download_dir/quarto.tar.gz"
+      curl -fsSLo "$tarball" "https://github.com/quarto-dev/quarto-cli/releases/download/v${QUARTO_VERSION}/quarto-${QUARTO_VERSION}-linux-${arch}.tar.gz"
+      tar -xf "$tarball" -C "$staging_dir" --strip-components=1
+      [[ "$("$staging_dir/bin/quarto" --version)" == "$QUARTO_VERSION" ]]
+      mv -nT "$staging_dir" "$quarto_dir"
+    )
+  fi
+  ln -sfnT "$quarto_dir/bin/quarto" "$bin_dir/quarto"
 fi
 
 asta --version
 quarto_version=$(quarto --version)
 if [[ "$quarto_version" != "$QUARTO_VERSION" ]]; then
-  echo "Using existing Quarto $quarto_version. Cloud setup expects $QUARTO_VERSION." >&2
+  echo "Found Quarto $quarto_version but expected $QUARTO_VERSION." >&2
+  exit 1
 fi
 printf 'Quarto %s\n' "$quarto_version"
 gh --version
