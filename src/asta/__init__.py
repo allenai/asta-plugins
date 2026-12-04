@@ -1,3 +1,3 @@
 """Asta - Science literature research tools"""
 
-__version__ = "0.130.0"
+__version__ = "0.131.0"
