@@ -8,7 +8,6 @@ import click
 
 from asta.pathways.client import (
     BUDGET_KEY,
-    BUILDERS,
     TERMINAL_STATUSES,
     PathwaysClient,
     PathwaysError,
@@ -229,17 +228,6 @@ def credits(output_format):
 
 
 @pathways.command()
-@format_option
-def builders(output_format):
-    """List the builders you can submit to."""
-    if output_format == "json":
-        _echo_json([{"name": k, "description": v} for k, v in BUILDERS.items()])
-        return
-    for name, desc in BUILDERS.items():
-        click.echo(f"{name}\n  {desc}")
-
-
-@pathways.command()
 @click.argument("builder")
 def schema(builder):
     """Show a builder's config_override defaults and JSON schema."""
@@ -403,7 +391,10 @@ def result(job_id, output):
 @pathways.command()
 @click.argument("job_id")
 def cost(job_id):
-    """Show a job's measured spend so far (one credit is one dollar of it)."""
+    """Show a finished job's measured spend (one credit is one dollar of it).
+
+    For a job that is still running, `status` shows the credits used so far.
+    """
     try:
         _echo_json(_client().get_cost(job_id))
     except Exception as e:

@@ -23,17 +23,6 @@ DEFAULT_BUILDER = "pathway_agent"
 # The config_override key that caps what a job may spend, in credits.
 BUDGET_KEY = "cost_budget_usd"
 
-# The builders this client offers. The server knows others, but this is the one
-# the Causal UI builds with, and a request that names no builder gets it here
-# rather than the server's own default.
-BUILDERS = {
-    "pathway_agent": (
-        "An agent drives the build from a free-text instruction (required, in "
-        "config_override), which takes precedence over the structured fields. "
-        "Can extend a base graph."
-    ),
-}
-
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 _JSON_TIMEOUT = 60
