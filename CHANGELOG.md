@@ -10,9 +10,8 @@
   show what is available first and warn when a job has no budget
   (`config_override.cost_budget_usd`, or `edit --budget`), and `status` shows
   what a job has used. A refused job prints the server's message and numbers.
-  `ASTA_PATHWAYS_URL`, `ASTA_PATHWAYS_VIEWER_URL` and
-  `ASTA_PATHWAYS_TOKEN` override the endpoint, the viewer and the token for
-  these commands alone.
+  The commands go through the Asta gateway with the Asta login;
+  `ASTA_PATHWAYS_VIEWER_URL` overrides the Causal UI that links point to.
 
 - The autodiscovery skill's local workflow gives a pip install for machines
   without uv, says where a local run's results are, and corrects its

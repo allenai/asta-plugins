@@ -15,7 +15,8 @@ from asta.pathways.client import (
 )
 from asta.pathways.commands import pathways
 
-BASE = "https://gateway.example/api/pathways"
+GATEWAY = "https://gateway.example"
+BASE = f"{GATEWAY}/api/pathways"
 VIEWER = "https://viewer.example"
 
 
@@ -69,9 +70,8 @@ def server(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setenv("ASTA_PATHWAYS_URL", BASE)
+    monkeypatch.setenv("ASTA_GATEWAY_URL", GATEWAY)
     monkeypatch.setenv("ASTA_PATHWAYS_VIEWER_URL", VIEWER)
-    monkeypatch.setenv("ASTA_PATHWAYS_TOKEN", "bp-token")
     monkeypatch.setenv("ASTA_TOKEN", "gateway-token")
 
 
@@ -112,13 +112,7 @@ def _job(status="running", **kw):
 
 
 class TestAuth:
-    def test_pathways_token_wins_over_asta_token(self, server):
-        server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
-        _client().get_job("job-1")
-        assert server.requests[0].get_header("Authorization") == "Bearer bp-token"
-
-    def test_falls_back_to_asta_token(self, server, monkeypatch):
-        monkeypatch.delenv("ASTA_PATHWAYS_TOKEN")
+    def test_sends_the_asta_token(self, server):
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
         _client().get_job("job-1")
         assert server.requests[0].get_header("Authorization") == "Bearer gateway-token"
@@ -134,9 +128,13 @@ class TestAuth:
         _client().get_job("job-1")
         assert server.requests[0].get_header("X-asta-client") == "cli"
 
-    def test_urls_come_from_config_overrides(self):
+    def test_endpoint_is_the_gateway_route(self, monkeypatch):
+        # No setting but the gateway's own moves these commands elsewhere.
+        monkeypatch.setenv("ASTA_PATHWAYS_URL", "https://elsewhere.example")
+        monkeypatch.setenv("ASTA_PATHWAYS_TOKEN", "other-token")
         c = PathwaysClient()
         assert c.base_url == BASE
+        assert c.headers["Authorization"] == "Bearer gateway-token"
         assert c.viewer_link("job 1") == f"{VIEWER}/?job=job%201"
 
 

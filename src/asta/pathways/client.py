@@ -18,8 +18,6 @@ from typing import Any
 from asta.utils.config import get_api_config, get_config_path
 from asta.utils.headers import identity_headers
 
-TOKEN_ENV = "ASTA_PATHWAYS_TOKEN"
-
 DEFAULT_BUILDER = "pathway_agent"
 
 # The config_override key that caps what a job may spend, in credits.
@@ -78,8 +76,6 @@ def _decode(raw: bytes) -> Any:
 def _resolve_token(access_token: str | None) -> str:
     if access_token:
         return access_token
-    if token := os.environ.get(TOKEN_ENV):
-        return token
     from asta.utils.auth_helper import get_access_token
 
     return get_access_token()
