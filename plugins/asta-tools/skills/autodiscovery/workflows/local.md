@@ -10,11 +10,11 @@ Install (or upgrade) the local CLI with `uv`:
 uv tool install --upgrade asta-autodiscovery
 ```
 
-**Prerequisites:** Python 3.12+ and [uv package manager](https://docs.astral.sh/uv/). It runs on macOS, Linux and Windows.
+**Prerequisites:** Python 3.12+ and [uv](https://docs.astral.sh/uv/). Works on macOS, Linux and Windows.
 
-Without uv, `python -m pip install --upgrade asta-autodiscovery` in a virtual environment works too.
+No uv? Use `python -m pip install --upgrade asta-autodiscovery` in a virtual environment.
 
-Verify the install. This workflow needs 2.0.1 or later:
+Check the version is 2.0.1 or later:
 
 ```bash
 auto-discovery --version
@@ -51,7 +51,7 @@ When helping the user build configuration:
 4. Suggest < 10 experiments for a trial run, more for an in-depth analysis
 
 ### Credentials
-There is no default model: `--model` is required, and its name needs a provider prefix (`openai/`, `anthropic/`, `vertex_ai/`). `--belief_model` and `--vision_model` follow `--model` unless set.
+`--model` is required and needs a provider prefix (`openai/`, `anthropic/`, `vertex_ai/`).
 
 If the user has an `OPENAI_API_KEY` environment variable set, use GPT-6 Luna (about 6 to 8 minutes and $0.10 per experiment):
 ```
@@ -76,7 +76,7 @@ export VERTEXAI_LOCATION=global
 
 - A run whose model calls all fail (a missing or invalid key, no quota) does not stop on its own; it retries indefinitely and writes a large log. Watch the first few minutes of a new run and stop it if every call errors.
 - A model's safety filter can stop a response partway through. AutoDiscovery does not retry and records no experiment, so a run can end almost immediately with exit status 0 and no experiments. If a run ends with "No new experiment generated", search the log for `content_filter`. We have seen this with `anthropic/claude-opus-5-5` on infectious disease data, where `anthropic/claude-opus-5` ran the same data to the end. This is why Opus 5 is the one recommended above.
-- `[CodeExecutor] Success: False` in the log is one failed attempt at an experiment's code, not a failed experiment. The error goes back to the model, which rewrites the code and runs it again. Judge a run by the experiments it records, not by these lines.
+- `[CodeExecutor] Success: False` in the log is a failed attempt, not a failed experiment. The model sees the error and tries again.
 
 ## Result Summarization
 See `assets/interpreting-results.md` for instructions on how to report a result back to the user
