@@ -1,4 +1,4 @@
-"""Asta Pathways CLI commands (`asta biopathways`)."""
+"""Asta Pathways CLI commands (`asta pathways`)."""
 
 import json
 import sys
@@ -6,12 +6,12 @@ from typing import Any
 
 import click
 
-from asta.biopathways.client import (
+from asta.pathways.client import (
     BUDGET_KEY,
     BUILDERS,
     TERMINAL_STATUSES,
-    BiopathwaysClient,
-    BiopathwaysError,
+    PathwaysClient,
+    PathwaysError,
     summarize_result,
     with_default_builder,
 )
@@ -19,9 +19,9 @@ from asta.biopathways.client import (
 REQUIRED_FIELDS = ("inputs", "target", "disease_context")
 
 
-def _client() -> BiopathwaysClient:
+def _client() -> PathwaysClient:
     try:
-        return BiopathwaysClient()
+        return PathwaysClient()
     except Exception as e:
         raise _error(e)
 
@@ -52,7 +52,7 @@ def _error(e: Exception) -> click.ClickException:
     A refusal from the server keeps its message and the numbers behind it, and
     a 401 also says how to sign in.
     """
-    if not isinstance(e, BiopathwaysError):
+    if not isinstance(e, PathwaysError):
         return click.ClickException(str(e))
     lines = [str(e)]
     if e.credits:
@@ -66,7 +66,7 @@ def _error(e: Exception) -> click.ClickException:
     return click.ClickException("\n".join(lines))
 
 
-def _show_balance(client: BiopathwaysClient) -> None:
+def _show_balance(client: PathwaysClient) -> None:
     """Print what the caller can spend before a job is submitted.
 
     Stops only when the server says the caller holds no grant. Whether the
@@ -87,7 +87,7 @@ def _show_balance(client: BiopathwaysClient) -> None:
         _note(f"Available credits: {credits['available']}")
 
 
-def _submitted(client: BiopathwaysClient, job: dict[str, Any]) -> dict[str, Any]:
+def _submitted(client: PathwaysClient, job: dict[str, Any]) -> dict[str, Any]:
     """What to print for a job just submitted: its id, status and Causal UI link.
 
     The server's own `url` for the job is left out. It names the host that
@@ -192,7 +192,7 @@ format_option = click.option(
 
 
 @click.group()
-def biopathways():
+def pathways():
     """Asta Pathways - build causal pathway graphs from the literature.
 
     Jobs run for up to a few hours on a shared queue and spend credits (see
@@ -200,7 +200,7 @@ def biopathways():
     """
 
 
-@biopathways.command()
+@pathways.command()
 @click.option(
     "--format",
     "output_format",
@@ -228,7 +228,7 @@ def credits(output_format):
         click.echo(f"Available: {data.get('available', '?')}")
 
 
-@biopathways.command()
+@pathways.command()
 @format_option
 def builders(output_format):
     """List the builders you can submit to."""
@@ -239,7 +239,7 @@ def builders(output_format):
         click.echo(f"{name}\n  {desc}")
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("builder")
 def schema(builder):
     """Show a builder's config_override defaults and JSON schema."""
@@ -249,7 +249,7 @@ def schema(builder):
         raise _error(e)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("request_file", type=click.Path(exists=True, dir_okay=False))
 def validate(request_file):
     """Check a request file before submitting it.
@@ -273,7 +273,7 @@ def validate(request_file):
         sys.exit(1)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument(
     "files", nargs=-1, required=True, type=click.Path(exists=True, dir_okay=False)
 )
@@ -292,7 +292,7 @@ def upload(files):
         sys.exit(1)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("request_file", type=click.Path(exists=True, dir_okay=False))
 def submit(request_file):
     """Submit a request file. Prints the job id and its Causal UI link.
@@ -327,7 +327,7 @@ def submit(request_file):
     _echo_json(_submitted(client, job))
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("job_id")
 @click.option(
     "--wait", is_flag=True, help="Poll until the job ends or --max-wait passes"
@@ -365,7 +365,7 @@ def status(job_id, wait, max_wait, output_format):
         _echo_json(_brief(job))
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("job_id")
 @click.option(
     "--output",
@@ -400,7 +400,7 @@ def result(job_id, output):
     _echo_json(summary)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("job_id")
 def cost(job_id):
     """Show a job's measured spend so far (one credit is one dollar of it)."""
@@ -410,7 +410,7 @@ def cost(job_id):
         raise _error(e)
 
 
-@biopathways.command(name="list")
+@pathways.command(name="list")
 @click.option(
     "--status",
     "status_filter",
@@ -438,7 +438,7 @@ def list_jobs(status_filter, page, page_size, output_format):
         )
 
 
-@biopathways.command(name="open")
+@pathways.command(name="open")
 @click.argument("job_id")
 @click.option("--launch", is_flag=True, help="Also open the link in a browser")
 def open_job(job_id, launch):
@@ -452,7 +452,7 @@ def open_job(job_id, launch):
         click.launch(link)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("job_id")
 def cancel(job_id):
     """Cancel a queued or running job (owner only)."""
@@ -468,7 +468,7 @@ def cancel(job_id):
         raise _error(e)
 
 
-@biopathways.command()
+@pathways.command()
 @click.argument("job_id")
 @click.argument("instruction")
 @click.option(

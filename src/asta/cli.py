@@ -6,7 +6,6 @@ from asta_artifact.cli import main as artifacts
 from asta import __version__
 from asta.analyze_data import analyze_data
 from asta.autodiscovery.commands import autodiscovery
-from asta.biopathways.commands import biopathways
 from asta.commands.auth import auth
 from asta.commands.workspace import workspace
 from asta.documents import documents
@@ -22,6 +21,7 @@ from asta.papers.snippet_search import snippet_search
 from asta.patents.get import get as patent_get
 from asta.patents.outbound_citations import outbound_citations
 from asta.patents.search import search as patent_search
+from asta.pathways.commands import pathways
 from asta.pdf_extraction import pdf_extraction
 from asta.theorizer import generate_theories
 
@@ -75,7 +75,7 @@ cli.add_command(documents)
 cli.add_command(experiment)
 cli.add_command(pdf_extraction)
 cli.add_command(autodiscovery)
-cli.add_command(biopathways)
+cli.add_command(pathways)
 
 # Register literature subcommands
 literature.add_command(find)

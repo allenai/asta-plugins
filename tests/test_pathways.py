@@ -1,4 +1,4 @@
-"""Tests for the biopathways client and CLI, mocked at the urllib level."""
+"""Tests for the pathways client and CLI, mocked at the urllib level."""
 
 import io
 import json
@@ -7,15 +7,15 @@ import urllib.error
 import pytest
 from click.testing import CliRunner
 
-from asta.biopathways import client as client_mod
-from asta.biopathways.client import (
-    BiopathwaysClient,
-    BiopathwaysError,
+from asta.pathways import client as client_mod
+from asta.pathways.client import (
+    PathwaysClient,
+    PathwaysError,
     summarize_result,
 )
-from asta.biopathways.commands import biopathways
+from asta.pathways.commands import pathways
 
-BASE = "https://gateway.example/api/biopathways"
+BASE = "https://gateway.example/api/pathways"
 VIEWER = "https://viewer.example"
 
 
@@ -69,9 +69,9 @@ def server(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
-    monkeypatch.setenv("ASTA_BIOPATHWAYS_URL", BASE)
-    monkeypatch.setenv("ASTA_BIOPATHWAYS_VIEWER_URL", VIEWER)
-    monkeypatch.setenv("ASTA_BIOPATHWAYS_TOKEN", "bp-token")
+    monkeypatch.setenv("ASTA_PATHWAYS_URL", BASE)
+    monkeypatch.setenv("ASTA_PATHWAYS_VIEWER_URL", VIEWER)
+    monkeypatch.setenv("ASTA_PATHWAYS_TOKEN", "bp-token")
     monkeypatch.setenv("ASTA_TOKEN", "gateway-token")
 
 
@@ -90,8 +90,8 @@ def _schema_routes(server, builder="pathway_agent", schema=PA_SCHEMA):
     server.routes[("GET", f"/api/builders/{builder}/config_schema")] = (200, schema)
 
 
-def _client() -> BiopathwaysClient:
-    return BiopathwaysClient(base_url=BASE, viewer_url=VIEWER)
+def _client() -> PathwaysClient:
+    return PathwaysClient(base_url=BASE, viewer_url=VIEWER)
 
 
 def _job(status="running", **kw):
@@ -112,13 +112,13 @@ def _job(status="running", **kw):
 
 
 class TestAuth:
-    def test_biopathways_token_wins_over_asta_token(self, server):
+    def test_pathways_token_wins_over_asta_token(self, server):
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
         _client().get_job("job-1")
         assert server.requests[0].get_header("Authorization") == "Bearer bp-token"
 
     def test_falls_back_to_asta_token(self, server, monkeypatch):
-        monkeypatch.delenv("ASTA_BIOPATHWAYS_TOKEN")
+        monkeypatch.delenv("ASTA_PATHWAYS_TOKEN")
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
         _client().get_job("job-1")
         assert server.requests[0].get_header("Authorization") == "Bearer gateway-token"
@@ -126,7 +126,7 @@ class TestAuth:
     def test_token_need_not_be_a_jwt(self, server):
         # The client never decodes the token: an opaque string works.
         server.routes[("GET", "/api/jobs")] = (200, {"jobs": [], "total": 0})
-        BiopathwaysClient(base_url=BASE, access_token="opaque").list_jobs()
+        PathwaysClient(base_url=BASE, access_token="opaque").list_jobs()
         assert server.requests[0].get_header("Authorization") == "Bearer opaque"
 
     def test_sends_client_identification_headers(self, server):
@@ -135,7 +135,7 @@ class TestAuth:
         assert server.requests[0].get_header("X-asta-client") == "cli"
 
     def test_urls_come_from_config_overrides(self):
-        c = BiopathwaysClient()
+        c = PathwaysClient()
         assert c.base_url == BASE
         assert c.viewer_link("job 1") == f"{VIEWER}/?job=job%201"
 
@@ -230,7 +230,7 @@ class TestValidate:
             404,
             {"detail": "unknown builder"},
         )
-        with pytest.raises(BiopathwaysError, match="unknown builder"):
+        with pytest.raises(PathwaysError, match="unknown builder"):
             _client().validate_config("nope", {})
 
 
@@ -345,7 +345,7 @@ class TestSummarize:
 
 class TestCli:
     def _run(self, *args):
-        return CliRunner().invoke(biopathways, list(args), catch_exceptions=False)
+        return CliRunner().invoke(pathways, list(args), catch_exceptions=False)
 
     def _write(self, tmp_path, request):
         p = tmp_path / "request.json"
@@ -400,7 +400,7 @@ class TestCli:
             "target": "x",
             "disease_context": "",
         }
-        r = CliRunner().invoke(biopathways, ["submit", self._write(tmp_path, req)])
+        r = CliRunner().invoke(pathways, ["submit", self._write(tmp_path, req)])
         assert r.exit_code != 0 and "nothing submitted" in r.output
         assert all(
             q.full_url.endswith(("config_schema", "validate_config"))
@@ -436,7 +436,7 @@ class TestCli:
     def test_result_refuses_unfinished_job(self, server, tmp_path):
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job("queued"))
         r = CliRunner().invoke(
-            biopathways, ["result", "job-1", "-o", str(tmp_path / "g.json")]
+            pathways, ["result", "job-1", "-o", str(tmp_path / "g.json")]
         )
         assert r.exit_code != 0 and "queued" in r.output
 
@@ -453,7 +453,7 @@ class TestCli:
 
     def test_cancel_skips_finished_job(self, server):
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job("completed"))
-        r = CliRunner().invoke(biopathways, ["cancel", "job-1"])
+        r = CliRunner().invoke(pathways, ["cancel", "job-1"])
         assert r.exit_code != 0 and "already completed" in r.output
         assert len(server.requests) == 1
 
@@ -482,7 +482,7 @@ class TestCredits:
     """The credits command, and what submit and edit do with credits."""
 
     def _run(self, *args):
-        return CliRunner().invoke(biopathways, list(args))
+        return CliRunner().invoke(pathways, list(args))
 
     def _submit_routes(self, server, credits=ENROLLED, answer=None):
         _schema_routes(server)
@@ -514,7 +514,7 @@ class TestCredits:
             "credits": {"available": 10, "required": 150},
         }
         server.routes[("POST", "/api/jobs")] = (402, body)
-        with pytest.raises(BiopathwaysError) as exc:
+        with pytest.raises(PathwaysError) as exc:
             _client().submit(REQUEST)
         assert exc.value.status == 402
         assert exc.value.detail == body["detail"]
@@ -522,7 +522,7 @@ class TestCredits:
 
     def test_error_without_a_credits_part(self, server):
         server.routes[("GET", "/api/jobs/job-1")] = (404, {"detail": "Not found"})
-        with pytest.raises(BiopathwaysError) as exc:
+        with pytest.raises(PathwaysError) as exc:
             _client().get_job("job-1")
         assert exc.value.credits == {}
 

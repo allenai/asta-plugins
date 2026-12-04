@@ -18,7 +18,7 @@ from typing import Any
 from asta.utils.config import get_api_config, get_config_path
 from asta.utils.headers import identity_headers
 
-TOKEN_ENV = "ASTA_BIOPATHWAYS_TOKEN"
+TOKEN_ENV = "ASTA_PATHWAYS_TOKEN"
 
 DEFAULT_BUILDER = "pathway_agent"
 
@@ -49,7 +49,7 @@ def with_default_builder(request: dict[str, Any]) -> dict[str, Any]:
     return {**request, "builder": DEFAULT_BUILDER}
 
 
-class BiopathwaysError(Exception):
+class PathwaysError(Exception):
     """An HTTP error from the builder, with its status and decoded body.
 
     ``detail`` is the server's message. ``credits`` holds the numbers behind a
@@ -85,7 +85,7 @@ def _resolve_token(access_token: str | None) -> str:
     return get_access_token()
 
 
-class BiopathwaysClient:
+class PathwaysClient:
     """Client for the Asta Pathways builder's job API."""
 
     def __init__(
@@ -97,13 +97,13 @@ class BiopathwaysClient:
         config: dict[str, Any] = {}
         if base_url is None or viewer_url is None:
             try:
-                config = get_api_config("biopathways")
+                config = get_api_config("pathways")
             except (KeyError, FileNotFoundError):
                 config = {}
         base_url = base_url or config.get("base_url")
         if not base_url:
             raise ValueError(
-                f"No value for apis.biopathways.base_url in {get_config_path()}"
+                f"No value for apis.pathways.base_url in {get_config_path()}"
             )
         self.base_url = base_url.rstrip("/")
         self.viewer_url = (viewer_url or config.get("viewer_url") or "").rstrip("/")
@@ -127,7 +127,7 @@ class BiopathwaysClient:
     ) -> tuple[int, Any]:
         """Send a request; return (status, decoded body).
 
-        Raises BiopathwaysError on an HTTP error unless its status is in
+        Raises PathwaysError on an HTTP error unless its status is in
         ``ok_statuses`` (some routes answer a useful body with 207 or 422).
         """
         headers = dict(self.headers)
@@ -146,7 +146,7 @@ class BiopathwaysClient:
             decoded = _decode(e.read() if e.fp else b"")
             if e.code in ok_statuses:
                 return e.code, decoded
-            raise BiopathwaysError(e.code, decoded) from None
+            raise PathwaysError(e.code, decoded) from None
 
     def _get(self, path: str) -> Any:
         return self._request("GET", path)[1]
@@ -302,7 +302,7 @@ class BiopathwaysClient:
                     f.write(chunk)
         except urllib.error.HTTPError as e:
             _remove(tmp)
-            raise BiopathwaysError(e.code, _decode(e.read() if e.fp else b"")) from None
+            raise PathwaysError(e.code, _decode(e.read() if e.fp else b"")) from None
         except BaseException:
             _remove(tmp)
             raise
@@ -363,7 +363,7 @@ class BiopathwaysClient:
         """The Causal UI link that opens this job's graph."""
         if not self.viewer_url:
             raise ValueError(
-                f"No value for apis.biopathways.viewer_url in {get_config_path()}"
+                f"No value for apis.pathways.viewer_url in {get_config_path()}"
             )
         return f"{self.viewer_url}/?job={urllib.parse.quote(job_id, safe='')}"
 
