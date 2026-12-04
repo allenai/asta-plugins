@@ -252,3 +252,20 @@ gh api "repos/OWNER/REPO/issues/PR/comments" --paginate \
 `make deployed-url` also works where `gh` is authenticated and has GraphQL
 access. Codex Cloud (Legacy) removes setup secrets before the agent phase,
 so a `GH_TOKEN` stored as a setup secret is unavailable to preview commands.
+
+#### Hosted smoke test
+
+Use a disposable workspace with Pages previews already enabled. Start a fresh
+session on each service with the setup above and leave `ASTA_TOKEN` and
+`GH_TOKEN` unconfigured. Ask the agent to use the checked-in `workspace` skill,
+make a small visible edit to a Quarto page, and run `make check` in a fresh
+shell. Verify that Claude runs setup from its session and that the Codex
+environment's install step provisions the CLI before the agent starts.
+
+With permission to push, have each agent open its own PR through the service's
+GitHub integration and return the Pages URL from the deployment comment.
+Open each preview and verify the edit appears. Record the session and PR links
+with the test results. The repository's CI smoke test exercises both Linux
+setup sequences and renders a managed workspace without credentials. The
+hosted smoke test checks skill discovery, network restrictions, GitHub writes,
+and preview retrieval in the two services.

@@ -81,6 +81,23 @@ jobs:
         with:
           name: workspace-local-${{ matrix.runner }}
           path: tests/browser/artifacts
+  cloud-workspace:
+    needs: scope
+    if: github.event_name != 'pull_request' || needs.scope.outputs.workspace == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        setup: [claude, codex]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+      - run: bash scripts/check-workspace-cloud.sh "$SETUP"
+        env:
+          SETUP: ${{ matrix.setup }}
   comparison:
     needs: scope
     if: github.event_name != 'pull_request' || needs.scope.outputs.workspace == 'true'
