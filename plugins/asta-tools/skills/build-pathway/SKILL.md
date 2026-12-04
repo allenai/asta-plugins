@@ -33,7 +33,7 @@ Tell the researcher plainly:
 
 In plain conversation, settle:
 - **The biology, in the researcher's words:** the target process or phenotype, the disease context, and anything about which evidence to prefer (for example "weight human evidence over rodent").
-- **Seed papers (optional):** PDFs the researcher wants the build to read. Upload them with `asta pathways upload <pdf>...` and keep the upload ids. Only uploaded PDFs can be seeds.
+- **Seed papers (optional):** PDFs the researcher wants the build to read. Upload them with `asta pathways upload <pdf>...` and keep the upload ids. Only uploaded PDFs can be seeds. One upload can carry at most 32 MB, so send large PDFs one at a time, and a scanned PDF with no text layer can't be read.
 
 ## Step 2 — Draft `request.json`
 

@@ -26,6 +26,8 @@ BUDGET_KEY = "cost_budget_usd"
 TERMINAL_STATUSES = {"completed", "failed", "cancelled"}
 
 _JSON_TIMEOUT = 60
+# The server reads each PDF's text before it answers an upload.
+_UPLOAD_TIMEOUT = 300
 _STREAM_CHUNK = 1 << 20
 
 
@@ -109,6 +111,7 @@ class PathwaysClient:
         data: bytes | None = None,
         content_type: str | None = None,
         ok_statuses: tuple[int, ...] = (),
+        timeout: float = _JSON_TIMEOUT,
     ) -> tuple[int, Any]:
         """Send a request; return (status, decoded body).
 
@@ -125,7 +128,7 @@ class PathwaysClient:
             f"{self.base_url}{path}", data=data, headers=headers, method=method
         )
         try:
-            with urllib.request.urlopen(req, timeout=_JSON_TIMEOUT) as resp:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return resp.status, _decode(resp.read())
         except urllib.error.HTTPError as e:
             decoded = _decode(e.read() if e.fp else b"")
@@ -300,6 +303,8 @@ class PathwaysClient:
     def upload(self, paths: list[str]) -> dict[str, Any]:
         """Upload PDFs to use as a build's seed papers.
 
+        All the files go in one request, which can be at most 32 MB.
+
         Returns ``{"uploads": [...], "errors": [...]}``. The server answers 207
         when some files landed and some didn't, and 413/422 when every file
         failed; each error names its file, status and reason.
@@ -328,6 +333,7 @@ class PathwaysClient:
             data=data,
             content_type=f"multipart/form-data; boundary={boundary}",
             ok_statuses=(207, 413, 422),
+            timeout=_UPLOAD_TIMEOUT,
         )
         if isinstance(body, dict) and "uploads" in body:
             body.setdefault("errors", [])

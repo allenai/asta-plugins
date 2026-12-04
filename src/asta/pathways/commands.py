@@ -270,6 +270,10 @@ def upload(files):
 
     Prints the upload ids. Reference them in config_override as
     "seed_papers": [{"upload_id": "..."}].
+
+    The files go in one request of at most 32 MB in total, so upload large
+    PDFs one at a time. A PDF needs a text layer: a scan without one can't be
+    read.
     """
     try:
         result = _client().upload(list(files))

@@ -48,9 +48,11 @@ def server(monkeypatch):
     class Server:
         routes: dict = {}
         requests: list = []
+        timeouts: list = []
 
     def fake_urlopen(req, timeout=None):
         Server.requests.append(req)
+        Server.timeouts.append(timeout)
         path = req.full_url[len(BASE) :]
         key = (req.get_method(), path.split("?")[0])
         if key not in Server.routes:
@@ -278,6 +280,13 @@ class TestUpload:
         assert req.data.count(b'name="files"; filename=') == 2
         assert b'filename="a.pdf"' in req.data and b"%PDF-1.4 b.pdf" in req.data
         assert [u["upload_id"] for u in result["uploads"]] == ["u1", "u2"]
+
+    def test_upload_waits_longer_than_other_calls(self, server, pdfs):
+        server.routes[("POST", "/api/uploads")] = (201, {"uploads": [], "errors": []})
+        server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
+        _client().upload(pdfs)
+        _client().get_job("job-1")
+        assert server.timeouts == [300, 60]
 
     def test_207_is_partial_success(self, server, pdfs):
         body = {
