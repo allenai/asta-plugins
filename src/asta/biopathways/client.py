@@ -1,4 +1,4 @@
-"""Biopathways pathway builder API client (stdlib only).
+"""Asta Pathways builder API client (stdlib only).
 
 The client sends a bearer token and never reads anything out of it: the builder
 derives the job's owner server-side, and none of its routes take a user id.
@@ -20,9 +20,10 @@ from asta.utils.headers import identity_headers
 
 TOKEN_ENV = "ASTA_BIOPATHWAYS_TOKEN"
 
-# The builders this client offers. The server knows others (an evaluation
-# baseline, the editor used by `edit`), but these two are the ones people run.
 DEFAULT_BUILDER = "pathway_agent"
+
+# The config_override key that caps what a job may spend, in credits.
+BUDGET_KEY = "cost_budget_usd"
 
 # The builders this client offers. The server knows others, but this is the one
 # the Causal UI builds with, and a request that names no builder gets it here
@@ -49,13 +50,20 @@ def with_default_builder(request: dict[str, Any]) -> dict[str, Any]:
 
 
 class BiopathwaysError(Exception):
-    """An HTTP error from the builder, with its status and decoded body."""
+    """An HTTP error from the builder, with its status and decoded body.
+
+    ``detail`` is the server's message. ``credits`` holds the numbers behind a
+    credits refusal (such as ``available`` and ``required``), when the body
+    carries them.
+    """
 
     def __init__(self, status: int, body: Any):
         self.status = status
         self.body = body
-        detail = body.get("detail", body) if isinstance(body, dict) else body
-        super().__init__(f"API error {status}: {detail}")
+        self.detail = body.get("detail", body) if isinstance(body, dict) else body
+        credits = body.get("credits") if isinstance(body, dict) else None
+        self.credits: dict[str, Any] = credits if isinstance(credits, dict) else {}
+        super().__init__(f"API error {status}: {self.detail}")
 
 
 def _decode(raw: bytes) -> Any:
@@ -78,7 +86,7 @@ def _resolve_token(access_token: str | None) -> str:
 
 
 class BiopathwaysClient:
-    """Client for the Biopathways builder's job API."""
+    """Client for the Asta Pathways builder's job API."""
 
     def __init__(
         self,
@@ -146,6 +154,18 @@ class BiopathwaysClient:
     def _post(self, path: str, body: Any) -> Any:
         return self._request("POST", path, body)[1]
 
+    # -- Credits -----------------------------------------------------------------
+
+    def get_credits(self) -> dict[str, Any]:
+        """The caller's credits, as the server reports them.
+
+        ``enabled`` says whether jobs run on credits and ``exempt`` whether
+        this caller runs without them. Otherwise ``enrolled`` says whether they
+        hold a grant, ``balance`` what they hold, and ``available`` what they
+        can start work with.
+        """
+        return self._get("/api/credits")
+
     # -- Builders ----------------------------------------------------------------
 
     def get_schema(self, builder: str) -> dict[str, Any]:
@@ -195,28 +215,31 @@ class BiopathwaysClient:
         """
         return self._post("/api/jobs", with_default_builder(request))
 
-    def edit(self, job_id: str, instruction: str) -> dict[str, Any]:
+    def edit(
+        self, job_id: str, instruction: str, budget: float | None = None
+    ) -> dict[str, Any]:
         """Submit an editor_agent job that edits an existing job's graph.
 
         The body matches the Causal UI's "Edit base graph" form: the base graph
         is authoritative server-side, so inputs, target and disease context
         are placeholders. The result is a new graph derived from the base.
+        ``budget`` caps what the edit may spend, in credits.
         """
         if not job_id:
             raise ValueError("A base job id is required")
         instruction = instruction.strip()
         if not instruction:
             raise ValueError("An instruction is required")
+        config: dict[str, Any] = {"base_graph_id": job_id, "instruction": instruction}
+        if budget is not None:
+            config[BUDGET_KEY] = budget
         return self.submit(
             {
                 "builder": "editor_agent",
                 "inputs": {},
                 "target": "(edit)",
                 "disease_context": "",
-                "config_override": {
-                    "base_graph_id": job_id,
-                    "instruction": instruction,
-                },
+                "config_override": config,
             }
         )
 

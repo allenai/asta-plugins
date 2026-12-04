@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-- New `asta biopathways` commands and a `build-pathway` skill: turn a gene list
-  or an omics result into a request for the Biopathways pathway builder, check
-  it against the builder's schema, submit it, follow its progress, and open the
-  finished causal graph in the Causal UI. `ASTA_BIOPATHWAYS_URL`,
-  `ASTA_BIOPATHWAYS_VIEWER_URL` and `ASTA_BIOPATHWAYS_TOKEN` override the
-  endpoint, the viewer and the token for these commands alone.
+- New `asta biopathways` commands and a `build-pathway` skill for Asta
+  Pathways: turn a gene list or an omics result into a request for the pathway
+  builder, check it against the builder's schema, submit it, follow its
+  progress, and open the finished causal graph in the Causal UI. Builds spend
+  credits: `asta biopathways credits` shows the balance, `submit` and `edit`
+  show what is available first and warn when a job has no budget
+  (`config_override.cost_budget_usd`, or `edit --budget`), and `status` shows
+  what a job has used. A refused job prints the server's message and numbers.
+  `ASTA_BIOPATHWAYS_URL`, `ASTA_BIOPATHWAYS_VIEWER_URL` and
+  `ASTA_BIOPATHWAYS_TOKEN` override the endpoint, the viewer and the token for
+  these commands alone.
 
 - `asta literature find` runs on Paper Finder's tasks API v4: it starts a
   quick (`standard`) search, polls for its result until `--timeout`, and waits

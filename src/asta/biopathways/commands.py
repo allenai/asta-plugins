@@ -1,4 +1,4 @@
-"""Biopathways CLI commands."""
+"""Asta Pathways CLI commands (`asta biopathways`)."""
 
 import json
 import sys
@@ -7,9 +7,11 @@ from typing import Any
 import click
 
 from asta.biopathways.client import (
+    BUDGET_KEY,
     BUILDERS,
     TERMINAL_STATUSES,
     BiopathwaysClient,
+    BiopathwaysError,
     summarize_result,
     with_default_builder,
 )
@@ -21,11 +23,85 @@ def _client() -> BiopathwaysClient:
     try:
         return BiopathwaysClient()
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
 
 
 def _echo_json(data: Any) -> None:
     click.echo(json.dumps(data, indent=2))
+
+
+def _note(message: str) -> None:
+    """A line for the person, on stderr so stdout stays parseable."""
+    click.echo(message, err=True)
+
+
+SIGN_IN_HINT = "Not signed in, or the token was not accepted. Run `asta auth login`."
+NO_GRANT_MESSAGE = (
+    "This account holds no Asta Pathways credits. Asta Pathways is in preview; "
+    "ask the Asta team for access."
+)
+NO_BUDGET_WARNING = (
+    f"Warning: no {BUDGET_KEY} in config_override. Without one, the job may "
+    "spend all of your available credits."
+)
+
+
+def _error(e: Exception) -> click.ClickException:
+    """The error to raise for `e`.
+
+    A refusal from the server keeps its message and the numbers behind it, and
+    a 401 also says how to sign in.
+    """
+    if not isinstance(e, BiopathwaysError):
+        return click.ClickException(str(e))
+    lines = [str(e)]
+    if e.credits:
+        numbers = ", ".join(
+            f"{k}: {v}" for k, v in sorted(e.credits.items()) if v is not None
+        )
+        if numbers:
+            lines.append(f"Credits: {numbers}")
+    if e.status == 401:
+        lines.append(SIGN_IN_HINT)
+    return click.ClickException("\n".join(lines))
+
+
+def _show_balance(client: BiopathwaysClient) -> None:
+    """Print what the caller can spend before a job is submitted.
+
+    Stops only when the server says the caller holds no grant. Whether the
+    balance covers the job is the server's call at submit, so no amount is
+    compared here; and if credits can't be read, the submit goes ahead.
+    """
+    try:
+        credits = client.get_credits()
+    except Exception:
+        return
+    if not isinstance(credits, dict) or not credits.get("enabled"):
+        return
+    if credits.get("exempt"):
+        return
+    if credits.get("enrolled") is False:
+        raise click.ClickException(f"{NO_GRANT_MESSAGE} Nothing submitted.")
+    if credits.get("available") is not None:
+        _note(f"Available credits: {credits['available']}")
+
+
+def _has_budget(request: dict[str, Any]) -> bool:
+    override = request.get("config_override")
+    return isinstance(override, dict) and override.get(BUDGET_KEY) is not None
+
+
+def _credits_part(job: dict[str, Any]) -> str | None:
+    credits = job.get("credits")
+    if not isinstance(credits, dict):
+        return None
+    part = f"credits {credits.get('used', 0)}"
+    if credits.get("budget") is not None:
+        part += f"/{credits['budget']}"
+    if stop := credits.get("stop_message") or credits.get("stop_reason"):
+        part += f" ({stop})"
+    return part
 
 
 def _load_request(path: str) -> dict[str, Any]:
@@ -66,6 +142,8 @@ def _progress_line(job: dict[str, Any]) -> str:
         parts.append(f"{progress['step']}/{progress['total_steps']}")
     if message := progress.get("message"):
         parts.append(message)
+    if credits := _credits_part(job):
+        parts.append(credits)
     if error := job.get("error"):
         parts.append(f"error: {error}")
     return "  ".join(str(p) for p in parts)
@@ -86,6 +164,7 @@ def _brief(job: dict[str, Any]) -> dict[str, Any]:
         "updated_at": job.get("updated_at"),
         "progress": job.get("progress"),
         "error": job.get("error"),
+        "credits": job.get("credits"),
         "parent_job_id": job.get("parent_job_id"),
         "visibility": job.get("visibility"),
     }
@@ -102,11 +181,39 @@ format_option = click.option(
 
 @click.group()
 def biopathways():
-    """Biopathways - build causal pathway graphs from the literature.
+    """Asta Pathways - build causal pathway graphs from the literature.
 
-    Jobs run for up to a few hours on a shared queue. Finished graphs open in
-    the Causal UI (see `open`).
+    Jobs run for up to a few hours on a shared queue and spend credits (see
+    `credits`). Finished graphs open in the Causal UI (see `open`).
     """
+
+
+@biopathways.command()
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["json", "text"]),
+    default="text",
+    help="Output format",
+)
+def credits(output_format):
+    """Show your Asta Pathways credits."""
+    try:
+        data = _client().get_credits()
+    except Exception as e:
+        raise _error(e)
+    if output_format == "json":
+        _echo_json(data)
+        return
+    if not data.get("enabled"):
+        click.echo("Credits are off on this server; jobs run without them.")
+    elif data.get("exempt"):
+        click.echo("This account is exempt; its jobs run without credits.")
+    elif not data.get("enrolled"):
+        click.echo(NO_GRANT_MESSAGE)
+    else:
+        click.echo(f"Balance:   {data.get('balance', '?')}")
+        click.echo(f"Available: {data.get('available', '?')}")
 
 
 @biopathways.command()
@@ -127,7 +234,7 @@ def schema(builder):
     try:
         _echo_json(_client().get_schema(builder))
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
 
 
 @biopathways.command()
@@ -148,7 +255,7 @@ def validate(request_file):
             request["builder"], request.get("config_override") or {}
         )
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     _echo_json(result)
     if not (isinstance(result, dict) and result.get("ok")):
         sys.exit(1)
@@ -167,7 +274,7 @@ def upload(files):
     try:
         result = _client().upload(list(files))
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     _echo_json(result)
     if result["errors"] and not result["uploads"]:
         sys.exit(1)
@@ -176,7 +283,13 @@ def upload(files):
 @biopathways.command()
 @click.argument("request_file", type=click.Path(exists=True, dir_okay=False))
 def submit(request_file):
-    """Submit a request file. Prints the job id and its Causal UI link."""
+    """Submit a request file. Prints the job id and its Causal UI link.
+
+    Shows your available credits first. Set config_override.cost_budget_usd to
+    cap what the job may spend, in credits; without it the job may spend all
+    of them. If the server refuses the job, its message and numbers are
+    printed and nothing is submitted.
+    """
     request = _load_request(request_file)
     problems = _local_problems(request)
     if problems:
@@ -191,11 +304,14 @@ def submit(request_file):
             raise click.ClickException(
                 "The request failed validation; nothing submitted"
             )
+        _show_balance(client)
+        if not _has_budget(request):
+            _note(NO_BUDGET_WARNING)
         job = client.submit(request)
     except click.ClickException:
         raise
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     job["viewer_url"] = client.viewer_link(job["id"]) if client.viewer_url else None
     _echo_json(job)
 
@@ -214,7 +330,7 @@ def submit(request_file):
 )
 @format_option
 def status(job_id, wait, max_wait, output_format):
-    """Show a job's status and progress by phase.
+    """Show a job's status, progress by phase, and credits.
 
     With --wait, returns when the job ends or after --max-wait seconds, whichever
     comes first; check "status" in the output and wait again if it is still
@@ -231,7 +347,7 @@ def status(job_id, wait, max_wait, output_format):
         else:
             job = client.get_job(job_id)
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     if output_format == "text":
         click.echo(_progress_line(job))
     else:
@@ -264,7 +380,7 @@ def result(job_id, output):
     except click.ClickException:
         raise
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     requested = list(((job.get("request") or {}).get("inputs") or {}).keys())
     summary = summarize_result(graph, requested)
     summary.update({"id": job_id, "status": job.get("status"), "file": output})
@@ -276,11 +392,11 @@ def result(job_id, output):
 @biopathways.command()
 @click.argument("job_id")
 def cost(job_id):
-    """Show a job's LLM spend so far."""
+    """Show a job's measured spend so far (one credit is one dollar of it)."""
     try:
         _echo_json(_client().get_cost(job_id))
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
 
 
 @biopathways.command(name="list")
@@ -298,7 +414,7 @@ def list_jobs(status_filter, page, page_size, output_format):
     try:
         data = _client().list_jobs(page, page_size, status_filter)
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     jobs = [_brief(j) for j in data.get("jobs", [])]
     if output_format == "json":
         _echo_json({**data, "jobs": jobs})
@@ -319,7 +435,7 @@ def open_job(job_id, launch):
     try:
         link = _client().viewer_link(job_id)
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     click.echo(link)
     if launch:
         click.launch(link)
@@ -338,22 +454,35 @@ def cancel(job_id):
     except click.ClickException:
         raise
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
 
 
 @biopathways.command()
 @click.argument("job_id")
 @click.argument("instruction")
-def edit(job_id, instruction):
+@click.option(
+    "--budget",
+    type=click.FloatRange(min=0, min_open=True),
+    help="The most the edit may spend, in credits",
+)
+def edit(job_id, instruction, budget):
     """Edit a job's graph with a free-text instruction.
 
     Starts a new job that loads JOB_ID's graph and applies INSTRUCTION. The
     result is a new graph derived from the original; the original is unchanged.
+
+    Shows your available credits first. Without --budget the edit may spend
+    all of them.
     """
     client = _client()
     try:
-        job = client.edit(job_id, instruction)
+        _show_balance(client)
+        if budget is None:
+            _note(NO_BUDGET_WARNING)
+        job = client.edit(job_id, instruction, budget)
+    except click.ClickException:
+        raise
     except Exception as e:
-        raise click.ClickException(str(e))
+        raise _error(e)
     job["viewer_url"] = client.viewer_link(job["id"]) if client.viewer_url else None
     _echo_json(job)

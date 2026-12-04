@@ -181,6 +181,15 @@ class TestSubmit:
             },
         }
 
+    def test_edit_sends_a_budget_when_given(self, server):
+        server.routes[("POST", "/api/jobs")] = (
+            201,
+            {"id": "job-2", "status": "queued", "url": ""},
+        )
+        _client().edit("job-1", "merge the two APP nodes", budget=20)
+        sent = json.loads(server.requests[0].data)["config_override"]
+        assert sent["cost_budget_usd"] == 20
+
     def test_edit_rejects_empty_instruction(self, server):
         with pytest.raises(ValueError):
             _client().edit("job-1", "   ")
@@ -416,7 +425,7 @@ class TestCli:
         }
         r = self._run("submit", self._write(tmp_path, req))
         assert r.exit_code == 0
-        assert json.loads(r.output)["viewer_url"] == f"{VIEWER}/?job=job-1"
+        assert json.loads(r.stdout)["viewer_url"] == f"{VIEWER}/?job=job-1"
 
     def test_status_brief(self, server):
         server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
@@ -450,3 +459,241 @@ class TestCli:
 
     def test_open_prints_link(self):
         assert self._run("open", "job-1").output.strip() == f"{VIEWER}/?job=job-1"
+
+
+ENROLLED = {
+    "enabled": True,
+    "exempt": False,
+    "enrolled": True,
+    "balance": 1000,
+    "available": 840,
+}
+NOT_ENROLLED = {**ENROLLED, "enrolled": False, "balance": 0, "available": 0}
+REQUEST = {
+    "builder": "pathway_agent",
+    "inputs": ["APP"],
+    "target": "x",
+    "disease_context": "",
+    "config_override": {"instruction": "build", "cost_budget_usd": 250},
+}
+
+
+class TestCredits:
+    """The credits command, and what submit and edit do with credits."""
+
+    def _run(self, *args):
+        return CliRunner().invoke(biopathways, list(args))
+
+    def _submit_routes(self, server, credits=ENROLLED, answer=None):
+        _schema_routes(server)
+        server.routes[("POST", "/api/builders/pathway_agent/validate_config")] = (
+            200,
+            {"ok": True},
+        )
+        server.routes[("GET", "/api/credits")] = (200, credits)
+        server.routes[("POST", "/api/jobs")] = answer or (
+            201,
+            {"id": "job-1", "status": "queued", "url": ""},
+        )
+
+    def _request_file(self, tmp_path, request=REQUEST):
+        p = tmp_path / "request.json"
+        p.write_text(json.dumps(request))
+        return str(p)
+
+    def _posted(self, server):
+        return [q for q in server.requests if q.full_url.endswith("/api/jobs")]
+
+    def test_error_keeps_the_credits_part(self, server):
+        body = {
+            "detail": "Not enough credits: 10 available, 150 needed to start.",
+            "credits": {"available": 10, "required": 150},
+        }
+        server.routes[("POST", "/api/jobs")] = (402, body)
+        with pytest.raises(BiopathwaysError) as exc:
+            _client().submit(REQUEST)
+        assert exc.value.status == 402
+        assert exc.value.detail == body["detail"]
+        assert exc.value.credits == {"available": 10, "required": 150}
+
+    def test_error_without_a_credits_part(self, server):
+        server.routes[("GET", "/api/jobs/job-1")] = (404, {"detail": "Not found"})
+        with pytest.raises(BiopathwaysError) as exc:
+            _client().get_job("job-1")
+        assert exc.value.credits == {}
+
+    def test_credits_text(self, server):
+        server.routes[("GET", "/api/credits")] = (200, ENROLLED)
+        r = self._run("credits")
+        assert r.exit_code == 0
+        assert "Balance:   1000" in r.output and "Available: 840" in r.output
+
+    def test_credits_json_is_the_server_body(self, server):
+        server.routes[("GET", "/api/credits")] = (200, ENROLLED)
+        r = self._run("credits", "--format", "json")
+        assert json.loads(r.output) == ENROLLED
+
+    @pytest.mark.parametrize(
+        ("body", "expected"),
+        [
+            ({"enabled": False, "exempt": False}, "Credits are off"),
+            ({"enabled": True, "exempt": True}, "exempt"),
+            (NOT_ENROLLED, "in preview"),
+        ],
+    )
+    def test_credits_text_without_a_balance(self, server, body, expected):
+        server.routes[("GET", "/api/credits")] = (200, body)
+        r = self._run("credits")
+        assert r.exit_code == 0 and expected in r.output
+        assert "Balance" not in r.output
+
+    def test_submit_shows_the_balance_then_submits(self, server, tmp_path):
+        self._submit_routes(server)
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code == 0
+        assert "Available credits: 840" in r.stderr
+        assert "Warning" not in r.stderr
+        assert json.loads(r.stdout)["id"] == "job-1"
+        sent = json.loads(self._posted(server)[0].data)
+        assert sent["config_override"]["cost_budget_usd"] == 250
+
+    def test_submit_warns_without_a_budget(self, server, tmp_path):
+        self._submit_routes(server)
+        request = {**REQUEST, "config_override": {"instruction": "build"}}
+        r = self._run("submit", self._request_file(tmp_path, request))
+        assert r.exit_code == 0
+        assert "no cost_budget_usd" in r.stderr
+        assert json.loads(r.stdout)["id"] == "job-1"
+
+    def test_submit_stops_without_a_grant(self, server, tmp_path):
+        self._submit_routes(server, credits=NOT_ENROLLED)
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code != 0
+        assert "in preview" in r.output and "Nothing submitted" in r.output
+        assert self._posted(server) == []
+
+    def test_submit_never_compares_the_balance_with_a_minimum(self, server, tmp_path):
+        # One credit available: whether that covers the job is the server's call.
+        self._submit_routes(server, credits={**ENROLLED, "available": 1})
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code == 0 and len(self._posted(server)) == 1
+
+    @pytest.mark.parametrize(
+        "credits",
+        [
+            {"enabled": False, "exempt": False, "enrolled": None},
+            {"enabled": True, "exempt": True, "enrolled": None},
+        ],
+    )
+    def test_submit_says_nothing_when_credits_do_not_apply(
+        self, server, tmp_path, credits
+    ):
+        self._submit_routes(server, credits=credits)
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code == 0 and "Available" not in r.stderr
+
+    def test_submit_goes_ahead_when_credits_cannot_be_read(self, server, tmp_path):
+        self._submit_routes(server)
+        server.routes[("GET", "/api/credits")] = (503, {"detail": "down"})
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code == 0 and len(self._posted(server)) == 1
+
+    @pytest.mark.parametrize(
+        ("status", "body", "expected"),
+        [
+            (
+                401,
+                {"detail": "Invalid or expired token"},
+                ["Invalid or expired token", "asta auth login"],
+            ),
+            (
+                402,
+                {
+                    "detail": "Not enough credits: 10 available, 150 needed to start.",
+                    "credits": {"available": 10, "required": 150},
+                },
+                ["150 needed to start", "available: 10, required: 150"],
+            ),
+            (
+                402,
+                {
+                    "detail": "cost_budget_usd must be at least 150 for this job.",
+                    "credits": {"required": 150, "limit": 20},
+                },
+                ["must be at least 150", "limit: 20, required: 150"],
+            ),
+            (
+                403,
+                {"detail": "Biopathways access is required to submit work."},
+                ["access is required"],
+            ),
+            (
+                503,
+                {
+                    "detail": "The credits service is unavailable; try again shortly.",
+                    "credits": {},
+                },
+                ["credits service is unavailable"],
+            ),
+        ],
+    )
+    def test_a_refusal_prints_the_server_message_once(
+        self, server, tmp_path, status, body, expected
+    ):
+        self._submit_routes(server, answer=(status, body))
+        r = self._run("submit", self._request_file(tmp_path))
+        assert r.exit_code != 0
+        assert f"API error {status}" in r.output
+        for text in expected:
+            assert text in r.output
+        if status != 401:
+            assert "asta auth login" not in r.output
+        # A refusal is never retried.
+        assert len(self._posted(server)) == 1
+
+    def test_any_command_explains_a_401(self, server):
+        server.routes[("GET", "/api/jobs/job-1")] = (401, {"detail": "Invalid token"})
+        r = self._run("status", "job-1")
+        assert r.exit_code != 0 and "asta auth login" in r.output
+
+    def test_edit_shows_the_balance_and_sends_the_budget(self, server):
+        self._submit_routes(server)
+        r = self._run("edit", "job-1", "merge the APP nodes", "--budget", "20")
+        assert r.exit_code == 0
+        assert "Available credits: 840" in r.stderr and "Warning" not in r.stderr
+        sent = json.loads(self._posted(server)[0].data)
+        assert sent["config_override"]["cost_budget_usd"] == 20
+
+    def test_edit_warns_without_a_budget(self, server):
+        self._submit_routes(server)
+        r = self._run("edit", "job-1", "merge the APP nodes")
+        assert r.exit_code == 0 and "no cost_budget_usd" in r.stderr
+        sent = json.loads(self._posted(server)[0].data)
+        assert "cost_budget_usd" not in sent["config_override"]
+
+    def test_edit_stops_without_a_grant(self, server):
+        self._submit_routes(server, credits=NOT_ENROLLED)
+        r = self._run("edit", "job-1", "merge the APP nodes", "--budget", "20")
+        assert r.exit_code != 0 and self._posted(server) == []
+
+    def test_status_carries_the_credits_block(self, server):
+        credits = {
+            "budget": 250,
+            "used": 250,
+            "state": "settled",
+            "stop_reason": "credits_exhausted",
+            "stop_message": "Stopped: out of credits",
+        }
+        server.routes[("GET", "/api/jobs/job-1")] = (
+            200,
+            _job("completed", credits=credits),
+        )
+        assert json.loads(self._run("status", "job-1").stdout)["credits"] == credits
+        text = self._run("status", "job-1", "--format", "text").output
+        assert "credits 250/250 (Stopped: out of credits)" in text
+
+    def test_status_without_credits(self, server):
+        server.routes[("GET", "/api/jobs/job-1")] = (200, _job())
+        assert json.loads(self._run("status", "job-1").stdout)["credits"] is None
+        text = self._run("status", "job-1", "--format", "text").output
+        assert "credits" not in text
