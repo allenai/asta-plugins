@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "asta-plugins": {
+      "source": {
+        "source": "github",
+        "repo": "allenai/asta-plugins"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "asta-tools@asta-plugins": true
+  }
+}

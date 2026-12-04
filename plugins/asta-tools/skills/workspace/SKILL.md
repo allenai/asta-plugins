@@ -176,3 +176,14 @@ Copy `assets/devcontainer.json` to `.devcontainer/devcontainer.json`. If the pro
 
 - **Local container** (working on their machine without installs): run `make dev` to open VS Code attached to the local container.
 - **Codespaces** (browser-based access from anywhere): commit, push to a GitHub remote (creating one if needed, with [repo setup](workflows/repo-setup.md)), then `gh codespace create` and give the user the URL. Authenticate with `asta auth login` in the codespace terminal (persisted across rebuilds) or the optional `ASTA_TOKEN` Codespaces secret. Port 4848 raises a notification (`onAutoForward: notify`) and the forwarded preview URL is printed in the attach terminal. Open either link in a separate browser tab. `localhost:4848` in Simple Browser does not reach a browser-based codespace's forwarded port, and a private forwarded URL may fail in its embedded frame. Local VS Code can use **Ports → Preview in Editor**.
+
+### Cloud coding agents (Claude Code on the web, Codex)
+
+These sandboxes don't run the dev container image, so the repo carries its own setup. Workspace commands don't need Asta auth; only gateway-backed skills do.
+
+- **Setup script:** set the environment's setup script to `bash scripts/cloud-setup.sh`, after copying `assets/cloud-setup.sh` there. It installs the asta CLI at the `docs.yml` pin, Quarto and `gh`. A workspace with a `paper/` also needs TeX for local paper checks; the PR preview builds it either way.
+- **Skills:** for Claude Code, copy `assets/claude-settings.json` to `.claude/settings.json` (merge into an existing one); the cloud session then installs `asta-tools` from this marketplace. For Codex, copy `assets/AGENTS.md` to the repo root (merge into an existing one).
+- **GitHub:** connect the product's GitHub integration to the workspace repo only. Add a `GH_TOKEN` environment secret — a fine-grained token scoped to that repo with contents, pull requests and Actions read access — so `make deployed-url` can find the preview.
+- **Network:** allow GitHub, PyPI, `astral.sh` and the Quarto release downloads.
+
+Then follow the headless agent flow in **Show the user the rendered work**.
