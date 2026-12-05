@@ -152,6 +152,7 @@ if ! quarto_matches quarto; then
       tarball="$download_dir/$asset"
       download "$release_url/$asset" "$tarball"
       if [[ "$QUARTO_VERSION" != "$default_quarto" ]]; then
+        # For custom versions, verify against the checksum published with the same release.
         checksums="$download_dir/quarto-checksums.txt"
         download "$release_url/quarto-$QUARTO_VERSION-checksums.txt" "$checksums"
         quarto_sha=$(awk -v asset="$asset" '$2 == asset || $2 == "*" asset {print $1}' "$checksums")

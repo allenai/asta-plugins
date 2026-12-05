@@ -192,8 +192,11 @@ For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
 `scripts/cloud-setup.sh` and commit it. Run it as the agent's user in a Debian
 or Ubuntu checkout on amd64 or arm64 with Git and `curl`. Setup uses sudo only
 when it needs to install system packages. It installs the Asta CLI at the upstream ref in
-`.github/workflows/docs.yml`. For matching cloud and CI renders, set an exact
-release in the workspace job's `with.quarto-version`, such as `"1.7.29"`.
+`.github/workflows/docs.yml`. The workspace template uses a release tag. Use a
+[full commit SHA](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#calling-a-reusable-workflow)
+to keep setup and CI on the same Asta revision. Branches and tags can move.
+For matching cloud and CI renders, set an exact release in the workspace
+job's `with.quarto-version`, such as `"1.7.29"`.
 Setup uses that release and rejects a conflicting `QUARTO_VERSION`. When the
 input is omitted or set to `release`, setup uses `QUARTO_VERSION` or falls back
 to the Asta image's Quarto release, while CI uses the current release.

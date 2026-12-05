@@ -27,6 +27,12 @@ cat > "$scratch/bin/curl" <<'CURL'
 if [[ $# == 4 && "$1" == -fsSL && "$2" == --output && "$4" == "$CHECKOUT_ARCHIVE_URL" ]]; then
   exec cp "$CHECKOUT_ARCHIVE" "$3"
 fi
+for arg in "$@"; do
+  if [[ "$arg" == "$CHECKOUT_ARCHIVE_URL" ]]; then
+    echo 'Unexpected curl arguments for the local checkout archive.' >&2
+    exit 1
+  fi
+done
 exec "$REAL_CURL" "$@"
 CURL
 chmod +x "$scratch/bin/curl"
@@ -101,6 +107,12 @@ fi
 AGENT_SHELL
 
 test -s .asta/cache/workspace.mk
-cmp "$checkout_archive" .asta/cache/archives/*
+shopt -s nullglob
+cached_archives=(.asta/cache/archives/*)
+if ((${#cached_archives[@]} != 1)); then
+  echo "Expected one cached archive, found ${#cached_archives[@]}." >&2
+  exit 1
+fi
+cmp "$checkout_archive" "${cached_archives[0]}"
 test -s _site/index.html
 git diff --exit-code
