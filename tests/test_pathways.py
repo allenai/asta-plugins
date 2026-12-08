@@ -414,6 +414,41 @@ class TestCli:
             for q in server.requests
         )
 
+    def test_submit_refuses_ignored_config_fields(self, server, tmp_path):
+        _schema_routes(server)
+        server.routes[("POST", "/api/builders/pathway_agent/validate_config")] = (
+            200,
+            {
+                "ok": True,
+                "warnings": [{"loc": ["evidence_guidence"], "msg": "unknown"}],
+            },
+        )
+        req = {
+            "inputs": ["APP"],
+            "target": "x",
+            "disease_context": "",
+            "config_override": {"instruction": "build", "evidence_guidence": "human"},
+        }
+        r = CliRunner().invoke(pathways, ["submit", self._write(tmp_path, req)])
+        assert r.exit_code != 0 and "evidence_guidence" in r.output
+        assert "Nothing submitted" in r.output
+        assert all(
+            q.full_url.endswith(("config_schema", "validate_config"))
+            for q in server.requests
+        )
+
+    def test_result_keeps_the_old_file_when_the_answer_is_not_json(
+        self, server, tmp_path
+    ):
+        server.routes[("GET", "/api/jobs/job-1")] = (200, _job("completed"))
+        server.routes[("GET", "/api/jobs/job-1/result")] = (200, b"<html>oops</html>")
+        target = tmp_path / "g.json"
+        target.write_text('{"kept": true}')
+        r = CliRunner().invoke(pathways, ["result", "job-1", "-o", str(target)])
+        assert r.exit_code == 1 and "not JSON" in r.output
+        assert target.read_text() == '{"kept": true}'
+        assert not (tmp_path / "g.json.tmp").exists()
+
     def test_submit_prints_viewer_link(self, server, tmp_path):
         _schema_routes(server, "bfs", {"schema": {"properties": {}}})
         server.routes[("POST", "/api/builders/bfs/validate_config")] = (

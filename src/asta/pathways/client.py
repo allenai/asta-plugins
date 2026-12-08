@@ -278,7 +278,8 @@ class PathwaysClient:
     def download_result(self, job_id: str, output: str) -> dict[str, Any]:
         """Stream a job's graph (a WorkflowOutput, often several MB) to a file.
 
-        Returns the parsed graph, for summarizing.
+        Returns the parsed graph, for summarizing. ``output`` is replaced only
+        once the whole graph has arrived and parsed.
         """
         req = urllib.request.Request(
             f"{self.base_url}/api/jobs/{_q(job_id)}/result", headers=self.headers
@@ -288,15 +289,22 @@ class PathwaysClient:
             with urllib.request.urlopen(req, timeout=300) as resp, open(tmp, "wb") as f:
                 while chunk := resp.read(_STREAM_CHUNK):
                     f.write(chunk)
+            with open(tmp) as f:
+                graph = json.load(f)
         except urllib.error.HTTPError as e:
             _remove(tmp)
             raise PathwaysError(e.code, _decode(e.read() if e.fp else b"")) from None
+        except ValueError:
+            _remove(tmp)
+            raise ValueError(
+                f"The server's result for job {job_id} is not JSON; "
+                f"{output} was not written"
+            ) from None
         except BaseException:
             _remove(tmp)
             raise
         os.replace(tmp, output)
-        with open(output) as f:
-            return json.load(f)
+        return graph
 
     # -- Hypotheses ----------------------------------------------------------------
     #

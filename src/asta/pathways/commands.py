@@ -292,8 +292,9 @@ def submit(request_file):
 
     Shows your available credits first. Set config_override.cost_budget_usd to
     cap what the job may spend, in credits; without it the job may spend all
-    of them. If the server refuses the job, its message and numbers are
-    printed and nothing is submitted.
+    of them. A config_override field the builder doesn't recognize stops the
+    submit, since the job would run without it. If the server refuses the job,
+    its message and numbers are printed and nothing is submitted.
     """
     request = _load_request(request_file)
     problems = _local_problems(request)
@@ -308,6 +309,12 @@ def submit(request_file):
             _echo_json(check)
             raise click.ClickException(
                 "The request failed validation; nothing submitted"
+            )
+        if check.get("warnings"):
+            _echo_json(check)
+            raise click.ClickException(
+                "config_override has fields the builder would ignore; "
+                "fix or remove them. Nothing submitted"
             )
         _show_balance(client)
         if not _has_budget(request):
