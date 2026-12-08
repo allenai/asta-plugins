@@ -73,7 +73,7 @@ def _resolve_token(access_token: str | None) -> str:
 
 
 class PathwaysClient:
-    """Client for the Asta Pathways builder's job API."""
+    """Client for the Asta Pathways builder's job and hypothesis API."""
 
     def __init__(
         self,
@@ -297,6 +297,65 @@ class PathwaysClient:
         os.replace(tmp, output)
         with open(output) as f:
             return json.load(f)
+
+    # -- Hypotheses ----------------------------------------------------------------
+    #
+    # Hypotheses live in a workspace, and these methods reach a workspace only
+    # by asking the server for the caller's own one for a job's graph. They
+    # take no workspace id, so they can't be pointed at a workspace someone
+    # else made, even a public one.
+
+    def _own_workspace(self, job_id: str) -> str | None:
+        """The id of the caller's hypothesis workspace for this job's graph.
+
+        None when the caller has generated no hypotheses for it. The server
+        keeps one workspace per graph and user, and only its owner can attach
+        one, so the id it returns is always a workspace the caller owns.
+        """
+        if not job_id:
+            raise ValueError("A job id is required")
+        body = self._get(f"/api/hypogen/graphs/{_q(job_id)}/workspace")
+        return body.get("workspace_id") if isinstance(body, dict) else None
+
+    def get_hypotheses(self, job_id: str) -> dict[str, Any] | None:
+        """The caller's hypotheses for a job's graph, or None if they have none.
+
+        Returns ``{"status", "updated_at", "question", "hypotheses"}``.
+        ``status`` is the workspace's: ``running`` or ``queued`` means the
+        records may still change.
+        """
+        ws_id = self._own_workspace(job_id)
+        if ws_id is None:
+            return None
+        workspace = self._get(f"/api/workspaces/{_q(ws_id)}")
+        return {
+            "status": workspace.get("status"),
+            "updated_at": workspace.get("updated_at"),
+            "question": (workspace.get("request") or {}).get("question"),
+            "hypotheses": self._get(f"/api/workspaces/{_q(ws_id)}/hypotheses"),
+        }
+
+    def export_hypotheses(
+        self, job_id: str, records: list[str] | None = None
+    ) -> str | None:
+        """The full text of the caller's hypotheses for a job's graph, as one
+        markdown document, or None if they have none.
+
+        ``records`` limits it to those hypothesis ids; the server answers 404
+        when one of them does not exist.
+        """
+        ws_id = self._own_workspace(job_id)
+        if ws_id is None:
+            return None
+        path = f"/api/workspaces/{_q(ws_id)}/export/hypotheses.md"
+        if records:
+            path += "?" + urllib.parse.urlencode({"records": ",".join(records)})
+        req = urllib.request.Request(f"{self.base_url}{path}", headers=self.headers)
+        try:
+            with urllib.request.urlopen(req, timeout=_JSON_TIMEOUT) as resp:
+                return resp.read().decode()
+        except urllib.error.HTTPError as e:
+            raise PathwaysError(e.code, _decode(e.read() if e.fp else b"")) from None
 
     # -- Uploads -----------------------------------------------------------------
 

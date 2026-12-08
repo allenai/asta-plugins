@@ -1,6 +1,6 @@
 ---
 name: build-pathway
-description: This skill should be used when the user wants to "build a pathway", "build a causal graph", "run Asta Pathways", "run pathways", "find the pathway from these genes to", "connect my DEG hits to", "which mechanisms link these genes to a phenotype", or has a gene list or an omics result (differential expression, screen hits, proteomics, GWAS/eQTL) and wants a literature-grounded causal pathway graph from those genes to a target process. Also for checking on, editing, or opening an Asta Pathways job, and for checking Asta Pathways credits.
+description: This skill should be used when the user wants to "build a pathway", "build a causal graph", "run Asta Pathways", "run pathways", "find the pathway from these genes to", "connect my DEG hits to", "which mechanisms link these genes to a phenotype", or has a gene list or an omics result (differential expression, screen hits, proteomics, GWAS/eQTL) and wants a literature-grounded causal pathway graph from those genes to a target process. Also for checking on, editing, or opening an Asta Pathways job, for getting the hypotheses the researcher generated over a pathway graph, and for checking Asta Pathways credits.
 allowed-tools: Bash(asta pathways *) Bash(asta auth status) Bash(asta auth login) Read(*) Write(*.json) Write(*.py) Bash(python *) Bash(python3 *) Bash(uv run *)
 ---
 
@@ -119,10 +119,28 @@ asta pathways cost <job-id>
 
 Then offer next steps:
 - **Edit:** `asta pathways edit <job-id> "<instruction>" --budget <credits>` starts a new job that applies the instruction to this graph. The original stays as it is. It queues, takes time and spends credits like a build, so show the available balance, agree a budget and confirm first. The refusal table above applies.
-- **Theorize** over the graph in the Causal UI, or with the `generate-theories` skill.
+- **Generate hypotheses** over the graph in the Causal UI, then bring them back here (next section). Or theorize over the graph with the `generate-theories` skill.
+
+## Hypotheses from the Causal UI
+
+In the Causal UI the researcher narrows the graph to the part they care about and generates hypotheses over it. That happens in the browser; there is no command to start it. To read what they generated:
+
+```bash
+asta pathways hypotheses <job-id>
+asta pathways hypotheses <job-id> -o hypotheses.md
+asta pathways hypotheses <job-id> -o chosen.md --record <id> --record <id>
+```
+
+The first lists each hypothesis: its `id`, `name`, `claim`, `status` and `scores`. With `-o` it also writes the full records (the idea, its evidence and its citations) to one markdown file.
+
+- **These are the researcher's own hypotheses.** Each person's hypotheses for a graph are separate, and the command never returns someone else's, even for a public job.
+- **Use the job id of the graph they generated on.** An edited graph is a new job with its own hypotheses. The job id is in the Causal UI link (`?job=<job-id>`), and `asta pathways list` shows their jobs.
+- **An empty list** means they have generated none for that job yet. Say so and give the Causal UI link (`viewer_url`).
+- If `status` is `queued` or `running`, generation is still going and the records may change. Say so, and offer to read them again later.
 
 ## Other commands
 
 - `asta pathways credits` shows the researcher's credits balance and what is available.
 - `asta pathways list [--status completed] [--format text]` lists jobs you can read.
+- `asta pathways hypotheses <job-id> [-o file.md]` lists the hypotheses the researcher generated for a job's graph.
 - `asta pathways open <job-id>` prints the Causal UI link; add `--launch` to also open it in the browser on this computer.

@@ -195,7 +195,8 @@ def pathways():
     """Asta Pathways - build causal pathway graphs from the literature.
 
     Jobs run for up to a few hours on a shared queue and spend credits (see
-    `credits`). Finished graphs open in the Causal UI (see `open`).
+    `credits`). Finished graphs open in the Causal UI (see `open`), where you
+    can generate hypotheses over them (read them back with `hypotheses`).
     """
 
 
@@ -491,3 +492,91 @@ def edit(job_id, instruction, budget):
     except Exception as e:
         raise _error(e)
     _echo_json(_submitted(client, job))
+
+
+NO_HYPOTHESES_NOTE = (
+    "You have no hypotheses for this job's graph. Generate them in the Causal "
+    "UI, then run this again. An edited graph is a new job with its own "
+    "hypotheses: use that job's id."
+)
+HYPOTHESES_RUNNING_NOTE = (
+    "Hypothesis generation is still running for this graph; the records may change."
+)
+
+
+def _hypothesis_brief(item: dict[str, Any]) -> dict[str, Any]:
+    """The fields that say what a hypothesis is and where it stands."""
+    return {
+        "id": item.get("id"),
+        "name": item.get("name"),
+        "claim": item.get("claim"),
+        "kind": item.get("kind"),
+        "status": item.get("status_word"),
+        "scores": item.get("score_levels") or {},
+        "derived_from": item.get("derived_from") or [],
+        "updated_at": item.get("updated_at"),
+    }
+
+
+@pathways.command()
+@click.argument("job_id")
+@click.option(
+    "--output",
+    "-o",
+    type=click.Path(dir_okay=False),
+    help="Also write the hypotheses' full text to this markdown file",
+)
+@click.option(
+    "--record",
+    "records",
+    multiple=True,
+    help="With --output, write only this hypothesis id (repeat for more)",
+)
+@format_option
+def hypotheses(job_id, output, records, output_format):
+    """List the hypotheses you generated for a job's graph.
+
+    Hypotheses are generated in the Causal UI, over the part of the graph you
+    have on the canvas. This reads your own: each person's hypotheses for a
+    graph are separate, and someone else's are never returned, even for a
+    public job.
+
+    With --output, also writes the full records (the idea, its evidence and
+    citations) to one markdown file, to read or to hand to another tool.
+    """
+    if records and not output:
+        raise click.UsageError("--record needs --output")
+    client = _client()
+    try:
+        found = client.get_hypotheses(job_id)
+        text = client.export_hypotheses(job_id, list(records)) if output else None
+    except Exception as e:
+        raise _error(e)
+    summary: dict[str, Any] = {"id": job_id, "status": None, "hypotheses": []}
+    if found is None or (output and text is None):
+        _note(NO_HYPOTHESES_NOTE)
+    else:
+        summary.update(
+            status=found["status"],
+            updated_at=found["updated_at"],
+            question=found["question"],
+            hypotheses=[_hypothesis_brief(h) for h in found["hypotheses"]],
+        )
+        if found["status"] in ("queued", "running"):
+            _note(HYPOTHESES_RUNNING_NOTE)
+        if output:
+            with open(output, "w", encoding="utf-8") as f:
+                f.write(text)
+            summary["file"] = output
+            if records:
+                summary["records_in_file"] = list(records)
+    if client.viewer_url:
+        summary["viewer_url"] = client.viewer_link(job_id)
+    if output_format == "json":
+        _echo_json(summary)
+        return
+    click.echo(f"{len(summary['hypotheses'])} hypotheses for {job_id}")
+    for h in summary["hypotheses"]:
+        click.echo(f"  {h['id']}  {h['status'] or '?'}  {h['claim'] or ''}")
+    if summary.get("file"):
+        click.echo(f"Full text: {summary['file']}")

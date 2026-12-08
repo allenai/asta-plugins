@@ -10,6 +10,9 @@
   show what is available first and warn when a job has no budget
   (`config_override.cost_budget_usd`, or `edit --budget`), and `status` shows
   what a job has used. A refused job prints the server's message and numbers.
+  `asta pathways hypotheses` lists the hypotheses you generated over a graph
+  in the Causal UI, and writes their full text to a markdown file to pass to
+  another tool; it reads only your own.
   The commands go through the Asta gateway with the Asta login;
   `ASTA_PATHWAYS_VIEWER_URL` overrides the Causal UI that links point to.
 

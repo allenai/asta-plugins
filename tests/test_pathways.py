@@ -713,3 +713,116 @@ class TestCredits:
         assert json.loads(self._run("status", "job-1").stdout)["credits"] is None
         text = self._run("status", "job-1", "--format", "text").output
         assert "credits" not in text
+
+
+def _hypothesis(hyp_id="h1", **kw):
+    return {
+        "id": hyp_id,
+        "path": f"hypotheses/{hyp_id}.md",
+        "name": "Microglial priming",
+        "claim": "TREM2 loss primes microglia",
+        "kind": "mechanism",
+        "status": "candidate — not yet tested",
+        "status_word": "candidate",
+        "scores": {"novelty": "high — few reports"},
+        "score_levels": {"novelty": "high"},
+        "stance": "new",
+        "missing": [],
+        "derived_from": [],
+        "children": [],
+        "updated_at": "2026-12-08T00:00:00Z",
+        **kw,
+    }
+
+
+class TestHypotheses:
+    ALIAS = ("GET", "/api/hypogen/graphs/job-1/workspace")
+
+    def _run(self, *args):
+        return CliRunner().invoke(pathways, list(args), catch_exceptions=False)
+
+    def _workspace(self, server, status="idle", items=None):
+        server.routes[self.ALIAS] = (200, {"graph_id": "g1", "workspace_id": "ws-1"})
+        server.routes[("GET", "/api/workspaces/ws-1")] = (
+            200,
+            {
+                "id": "ws-1",
+                "status": status,
+                "updated_at": "2026-12-08T00:00:00Z",
+                "request": {"source": "job-1", "question": "Why?"},
+            },
+        )
+        server.routes[("GET", "/api/workspaces/ws-1/hypotheses")] = (
+            200,
+            [_hypothesis()] if items is None else items,
+        )
+
+    def test_lists_the_callers_own_workspace(self, server):
+        self._workspace(server)
+        r = self._run("hypotheses", "job-1")
+        out = json.loads(r.stdout)
+        assert (
+            r.exit_code == 0 and out["status"] == "idle" and out["question"] == "Why?"
+        )
+        assert out["hypotheses"] == [
+            {
+                "id": "h1",
+                "name": "Microglial priming",
+                "claim": "TREM2 loss primes microglia",
+                "kind": "mechanism",
+                "status": "candidate",
+                "scores": {"novelty": "high"},
+                "derived_from": [],
+                "updated_at": "2026-12-08T00:00:00Z",
+            }
+        ]
+        assert out["viewer_url"] == f"{VIEWER}/?job=job-1"
+
+    def test_no_workspace_reads_nothing_else(self, server):
+        server.routes[self.ALIAS] = (200, {"graph_id": "g1", "workspace_id": None})
+        r = self._run("hypotheses", "job-1", "-o", "unused.md")
+        assert r.exit_code == 0 and json.loads(r.stdout)["hypotheses"] == []
+        assert "no hypotheses" in r.stderr
+        # every request was the lookup by job; no workspace route was called
+        assert {q.full_url for q in server.requests} == {
+            f"{BASE}/api/hypogen/graphs/job-1/workspace"
+        }
+
+    def test_unreadable_job_is_an_error(self, server):
+        server.routes[self.ALIAS] = (404, {"detail": "Base 'job-1' not found"})
+        r = self._run("hypotheses", "job-1")
+        assert r.exit_code == 1 and "not found" in r.output
+
+    def test_running_workspace_is_flagged(self, server):
+        self._workspace(server, status="running")
+        r = self._run("hypotheses", "job-1")
+        assert json.loads(r.stdout)["status"] == "running"
+        assert "still running" in r.stderr
+
+    def test_output_writes_the_markdown(self, server, tmp_path):
+        self._workspace(server)
+        server.routes[("GET", "/api/workspaces/ws-1/export/hypotheses.md")] = (
+            200,
+            "# Title — hypothesis records\n\nbody é\n".encode(),
+        )
+        target = tmp_path / "h.md"
+        r = self._run("hypotheses", "job-1", "-o", str(target), "--record", "h1")
+        out = json.loads(r.stdout)
+        assert r.exit_code == 0 and out["file"] == str(target)
+        assert out["records_in_file"] == ["h1"]
+        assert target.read_text(encoding="utf-8").endswith("body é\n")
+        assert server.requests[-1].full_url.endswith("hypotheses.md?records=h1")
+
+    def test_unknown_record_writes_no_file(self, server, tmp_path):
+        self._workspace(server)
+        server.routes[("GET", "/api/workspaces/ws-1/export/hypotheses.md")] = (
+            404,
+            {"detail": "No hypothesis record(s) ['nope'] in workspace 'ws-1'"},
+        )
+        target = tmp_path / "h.md"
+        r = self._run("hypotheses", "job-1", "-o", str(target), "--record", "nope")
+        assert r.exit_code == 1 and "nope" in r.output and not target.exists()
+
+    def test_record_needs_output(self, server):
+        r = self._run("hypotheses", "job-1", "--record", "h1")
+        assert r.exit_code == 2 and server.requests == []
