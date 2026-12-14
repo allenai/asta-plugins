@@ -121,6 +121,7 @@ def load_skills(server, port, auth, expected):
                         sys.exit("==> FAILED: OpenCode skill API returned a duplicate skill ID")
                     inventory[name] = path
                 loaded = inventory
+                last_error = ""
                 if expected <= loaded.keys():
                     return loaded
         except (OSError, HTTPException) as error:
@@ -128,14 +129,15 @@ def load_skills(server, port, auth, expected):
         except (KeyError, TypeError, ValueError):
             last_error = "invalid skill API response"
         time.sleep(0.25)
-    if loaded is None:
-        reason = (
-            f"ended when OpenCode exited with status {server.returncode}"
-            if server.poll() is not None else "timed out"
-        )
-        detail = f" ({last_error})" if last_error else ""
-        sys.exit(f"==> FAILED: OpenCode skill API {reason}{detail}")
-    return loaded
+    returncode = server.poll()
+    if returncode is None and loaded is not None and not last_error:
+        return loaded
+    reason = (
+        f"ended when OpenCode exited with status {returncode}"
+        if returncode is not None else "timed out"
+    )
+    detail = f" ({last_error})" if last_error else ""
+    sys.exit(f"==> FAILED: OpenCode skill API {reason}{detail}")
 
 
 repo, skills_dir = (Path(arg).resolve() for arg in sys.argv[1:])

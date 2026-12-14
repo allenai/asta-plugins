@@ -590,7 +590,8 @@ def test_freshness_checks_for_opencode_and_skills_updates(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "result_kind", ["success", "outside-install", "duplicate-id", "redirect"]
+    "result_kind",
+    ["success", "outside-install", "duplicate-id", "redirect", "exit-after-partial"],
 )
 def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
     installer = tmp_path / "skills"
@@ -650,6 +651,11 @@ def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
                         self.send_header("Location", "/other")
                         self.end_headers()
                         return
+                    if result_kind == "exit-after-partial":
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"data": inventory["data"][:1]}).encode())
+                        raise SystemExit(17)
                     body = next(bodies)
                     if body is None:
                         self.wfile.write(b"invalid HTTP status\\r\\n")
@@ -697,5 +703,10 @@ def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
             assert "loaded from" in result.stderr and "/skills-backup/" in result.stderr
         elif result_kind == "duplicate-id":
             assert "duplicate skill ID" in result.stderr
+        elif result_kind == "exit-after-partial":
+            assert (
+                "OpenCode skill API ended when OpenCode exited with status 17"
+                in result.stderr
+            )
         else:
             assert "OpenCode skill API returned HTTP 302" in result.stderr
