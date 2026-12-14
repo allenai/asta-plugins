@@ -209,7 +209,9 @@ dev:
 # The Claude cloud GitHub proxy supports REST.
 deployed-url:
 	@set -eu; \
-	branch=$$(git rev-parse --abbrev-ref HEAD); \
+	branch=$$(git symbolic-ref --quiet --short HEAD) || { \
+		echo "Check out the branch used to open the PR before running make deployed-url." >&2; exit 1; \
+	}; \
 	if [ "$$branch" = main ]; then \
 		gh api 'repos/{owner}/{repo}' --jq '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
 	else \
@@ -221,8 +223,10 @@ deployed-url:
 		fi; \
 		push_url=$$(git remote get-url --push "$${remote:-origin}" 2>/dev/null) || push_url=; \
 		head_owner=$$(printf '%s\n' "$$push_url" | sed -nE 's@^.*[/:]([[:alnum:]_-]+)/[^/]+/?$$@\1@p'); \
-		if [ -z "$$head_owner" ]; then \
+		if [ -z "$$push_url" ]; then \
 			head_owner=$$(gh api 'repos/{owner}/{repo}' --jq .owner.login); \
+		elif [ -z "$$head_owner" ]; then \
+			echo "Could not determine the GitHub owner for push remote $${remote:-origin}." >&2; exit 1; \
 		fi; \
 		head_branch="$${pushed_ref#refs/heads/}"; \
 		pr=$$(gh api 'repos/{owner}/{repo}/pulls' -X GET -f state=open \
@@ -231,7 +235,7 @@ deployed-url:
 		[ -n "$$pr" ] || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
 		echo "PR: $${pr#* }"; \
 		previews=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate \
-			--jq '.[] | select(.user.login == "github-actions[bot]") | .body | split("\n")[0] | select(startswith("📄 Preview: "))'); \
+			--jq '.[] | select(.user.login == "github-actions[bot]") | .body | split("\n")[] | select(startswith("📄 Preview: "))'); \
 		preview=$$(printf '%s\n' "$$previews" | tail -1); \
 		[ -n "$$preview" ] && echo "$$preview" || echo "(Preview URL not posted yet — CI may still be running.)"; \
 	fi

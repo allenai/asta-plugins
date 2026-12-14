@@ -15,7 +15,7 @@ cd "$root"
 
 workflow=.github/workflows/docs.yml
 if [[ ! -f "$workflow" ]]; then
-  echo "Missing $workflow. Add the workspace docs workflow before running cloud setup." >&2
+  echo "Missing $workflow. Run cloud-setup.sh from a workspace checkout with the docs workflow configured." >&2
   exit 1
 fi
 # Bootstrap before Asta is installed. See WORKFLOW_LINE in src/asta/commands/workspace.py.
@@ -79,6 +79,9 @@ if ! command -v uv >/dev/null 2>&1; then
   install -m 0755 "$download_dir/$uv_asset/uv" "$bin_dir/uv"
 fi
 
+if [[ ! "$ref" =~ ^[[:xdigit:]]{40}$ ]]; then
+  echo "Warning: Asta workflow ref '$ref' can move. Use a full commit SHA in $workflow for reproducible setup." >&2
+fi
 archive="$download_dir/asta.tar.gz"
 download "https://github.com/allenai/asta-plugins/archive/$ref.tar.gz" "$archive"
 UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \

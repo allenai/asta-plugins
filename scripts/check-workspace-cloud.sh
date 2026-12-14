@@ -65,7 +65,7 @@ fi
 quarto_version=1.7.29
 if [[ "$1" == claude ]]; then
   quarto_version=1.7.31
-  printf '    with:\n      quarto-version: "%s"\n' "$quarto_version" >> .github/workflows/docs.yml
+  sed -i "/workspace-quarto-site\\.yml@$source_ref\$/a\\    with:\\n      quarto-version: \"$quarto_version\"" .github/workflows/docs.yml
   mkdir .claude
   cp "$assets/claude-settings.json" .claude/settings.json
   git add .claude/settings.json

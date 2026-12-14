@@ -232,7 +232,9 @@ Commit `assets/AGENTS.md` as `AGENTS.md` (merge it into an existing one) and
   For those sessions, when the environment can fetch the archive, merge
   `assets/claude-settings.json` into `.claude/settings.json`. Its
   [SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) runs
-  setup on cloud startup and reloads the installed skill.
+  setup on cloud startup and reloads the installed skill. If the first LaTeX
+  install exceeds the hook's 15-minute timeout, run setup from the workspace
+  checkout or increase the hook timeout.
 - **Codex Cloud.** Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
   to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
   command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
