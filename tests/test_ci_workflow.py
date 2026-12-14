@@ -4,8 +4,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 import yaml
@@ -221,7 +223,8 @@ def test_ci_installs_cli_tools_from_the_lockfile_with_read_only_access(job):
     install = next(
         step for step in steps if step.get("run") == "bash scripts/install-ci-clis.sh"
     )
-    assert node["with"]["node-version"] == "22"
+    # The locked skills CLI requires Node 22.20.0 or later, including on cached runners.
+    assert node["with"]["node-version"] == "^22.20.0"
     assert steps.index(node) < steps.index(install)
     assert job["permissions"] == {"contents": "read"}
     assert checkout["with"]["persist-credentials"] == "false"
@@ -241,7 +244,13 @@ def test_cli_tools_are_locked_to_exact_versions():
     manifest = json.loads((CI_TOOLS / "package.json").read_text())
     lock = json.loads((CI_TOOLS / "package-lock.json").read_text())
     deps = manifest["dependencies"]
-    assert set(deps) == {"@anthropic-ai/claude-code", "@openai/codex", "plugins"}
+    assert set(deps) == {
+        "@anthropic-ai/claude-code",
+        "@openai/codex",
+        "@opencode/cli",
+        "plugins",
+        "skills",
+    }
     for name, version in deps.items():
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{name} must be pinned"
         assert lock["packages"][f"node_modules/{name}"]["version"] == version
@@ -549,3 +558,155 @@ def test_freshness_checks_codex_even_when_claude_metadata_is_unavailable(
         "--title",
         "CLI update stuck: openai/codex",
     ]
+
+
+def test_plugin_install_verifies_opencode_with_locked_skills_cli():
+    job = JOBS["plugin-install"]
+    assert job["env"]["SKILLS_CLI_BIN"] == (
+        "${{ github.workspace }}/ci-tools/node_modules/.bin/skills"
+    )
+    runs = [step.get("run", "") for step in job["steps"]]
+    assert "bash scripts/verify-opencode-install.sh" in runs
+
+
+def test_freshness_checks_for_opencode_and_skills_updates(tmp_path):
+    lock = json.loads((CI_TOOLS / "package-lock.json").read_text())
+    packages = lock["packages"][""]["dependencies"]
+    overdue = {"@opencode/cli", "skills"}
+    metadata = {}
+    for name, locked in packages.items():
+        latest = "999.0.0" if name in overdue else locked
+        metadata[name] = {
+            "dist-tags.latest": latest,
+            "time": {latest: "2026-11-18T07:00:00Z"},
+        }
+    now = datetime(2026, 11, 18, 13, tzinfo=UTC)
+    result = _run_freshness(tmp_path, now, packages, metadata, [])
+    result.check_returncode()
+    assert [line for line in result.stdout.splitlines() if line.startswith("CLI ")] == [
+        "CLI update stuck: opencode/cli",
+        "CLI update stuck: skills",
+    ]
+
+
+@pytest.mark.parametrize(
+    "result_kind",
+    ["success", "outside-install", "duplicate-id", "redirect", "exit-after-partial"],
+)
+def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
+    installer = tmp_path / "skills"
+    installer.write_text(
+        "#!/bin/bash\n"
+        + dedent("""\
+            set -eu
+            if [[ -n "${OPENCODE_CONFIG+x}${OPENCODE_USERNAME+x}${CLAUDE_CONFIG_DIR+x}${XDG_CONFIG_DIRS+x}${XDG_DATA_DIRS+x}" ]]; then
+                exit 1
+            fi
+            mkdir -p "$HOME/.agents/skills"
+            """)
+    )
+    installer.chmod(0o755)
+    opencode = tmp_path / "opencode"
+    opencode.write_text(
+        f"#!{sys.executable}\n"
+        + dedent("""\
+            import base64
+            import json
+            import os
+            import time
+            from http.server import BaseHTTPRequestHandler, HTTPServer
+            from pathlib import Path
+
+            project = Path.cwd()
+            home = Path.home()
+            assert home.parent == project.parent and home != project
+            assert (home / ".agents/skills").is_dir()
+            assert "OPENCODE_USERNAME" not in os.environ
+            auth = "Basic " + base64.b64encode(
+                ("opencode:" + os.environ["OPENCODE_PASSWORD"]).encode()
+            ).decode()
+            result_kind = os.environ["ASTA_TEST_RESULT_KIND"]
+            skill_dir = home / ".agents/skills"
+            if result_kind == "outside-install":
+                skill_dir = skill_dir.with_name("skills-backup")
+            inventory = {"data": [
+                {"id": name, "path": str(skill_dir / name / "SKILL.md")}
+                for name in json.loads(os.environ["ASTA_TEST_SKILL_NAMES"])
+            ]}
+            if result_kind == "duplicate-id":
+                name = inventory["data"][0]["id"]
+                inventory["data"].insert(0, {
+                    "id": name,
+                    "path": str(skill_dir.with_name("skills-backup") / name / "SKILL.md"),
+                })
+            bodies = iter([None, b"{", b'{"data":[{}]}', json.dumps(inventory).encode()])
+
+            class SkillsHandler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    if self.path != "/api/skill" or self.headers.get("Authorization") != auth:
+                        self.send_error(401)
+                        return
+                    if result_kind == "redirect":
+                        self.send_response(302)
+                        self.send_header("Location", "/other")
+                        self.end_headers()
+                        return
+                    if result_kind == "exit-after-partial":
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"data": inventory["data"][:1]}).encode())
+                        raise SystemExit(17)
+                    body = next(bodies)
+                    if body is None:
+                        self.wfile.write(b"invalid HTTP status\\r\\n")
+                        return
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            with HTTPServer(("127.0.0.1", 0), SkillsHandler) as server:
+                print("starting OpenCode", flush=True)
+                print(json.dumps({"url": f"http://localhost:{server.server_port}"}), flush=True)
+                print('{"url":"http://127.0.0.1:65536"}', flush=True)
+                print('{"url":', end="", flush=True)
+                time.sleep(0.2)
+                print(f'"http://127.0.0.1:{server.server_port}"}}', flush=True)
+                print("server output\\n" * 10000, flush=True)
+                server.serve_forever()
+            """)
+    )
+    opencode.chmod(0o755)
+    names = [path.parent.name for path in ROOT.glob("plugins/*/skills/*/SKILL.md")]
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/verify-opencode-install.sh")],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "SKILLS_CLI_BIN": str(installer),
+            "ASTA_TEST_SKILL_NAMES": json.dumps(names),
+            "ASTA_TEST_RESULT_KIND": result_kind,
+            "OPENCODE_CONFIG": "ambient.json",
+            "OPENCODE_USERNAME": "ambient-user",
+            "CLAUDE_CONFIG_DIR": "ambient-claude",
+            "XDG_CONFIG_DIRS": "ambient-config",
+            "XDG_DATA_DIRS": "ambient-data",
+        },
+        timeout=30,
+        capture_output=True,
+        text=True,
+    )
+    if result_kind == "success":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"OpenCode loads all {len(names)} asta skills" in result.stdout
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        if result_kind == "outside-install":
+            assert "loaded from" in result.stderr and "/skills-backup/" in result.stderr
+        elif result_kind == "duplicate-id":
+            assert "duplicate skill ID" in result.stderr
+        elif result_kind == "exit-after-partial":
+            assert (
+                "OpenCode skill API ended when OpenCode exited with status 17"
+                in result.stderr
+            )
+        else:
+            assert "OpenCode skill API returned HTTP 302" in result.stderr
