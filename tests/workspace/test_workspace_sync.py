@@ -1006,6 +1006,131 @@ def test_full_and_managed_makefiles_share_their_build_recipes() -> None:
     assert "ASTA_WORKSPACE_ARCHIVE" not in recipe(full, "workspace-assets")
 
 
+@pytest.mark.parametrize(
+    "scenario", ["same repo", "fork", "no PR", "detached", "invalid remote", "main"]
+)
+def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario: str):
+    for command in ("make", "jq"):
+        if shutil.which(command) is None:
+            pytest.skip(f"{command} not installed")
+
+    repo = tmp_path / "workspace"
+    repo.mkdir()
+    branch = "main" if scenario == "main" else "topic/quarto+tex&refs#1"
+    commands = [
+        ["init", "-q", "-b", branch],
+        [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "Start workspace",
+            "--allow-empty",
+        ],
+        ["remote", "add", "origin", "https://github.com/base/workspace.git"],
+    ]
+    head = f"base:{branch}"
+    if scenario == "fork":
+        commands.extend(
+            [
+                ["remote", "add", "fork", "https://github.com/base/workspace.git"],
+                [
+                    "remote",
+                    "set-url",
+                    "--push",
+                    "fork",
+                    "git@github.com:author/workspace.git",
+                ],
+                ["config", f"branch.{branch}.pushRemote", "fork"],
+                ["config", "remote.fork.push", "refs/heads/*:refs/heads/published/*"],
+            ]
+        )
+        head = f"author:published/{branch}"
+    elif scenario == "detached":
+        commands.append(["switch", "--quiet", "--detach"])
+    elif scenario == "invalid remote":
+        commands.append(["remote", "set-url", "--push", "origin", "invalid-repo"])
+    for command in commands:
+        subprocess.run(["git", *command], cwd=repo, check=True)
+
+    review_url = "https://github.com/base/workspace/pull/7"
+    preview_url = "https://base.github.io/workspace/pr-preview/pr-7/"
+    data = {
+        "repo": {"owner": {"login": "base"}, "name": "workspace"},
+        "pulls": [] if scenario == "no PR" else [{"number": 7, "html_url": review_url}],
+        "comments-1": [
+            {
+                "user": {"login": "github-actions[bot]"},
+                "body": "📄 Preview: https://base.github.io/workspace/old/",
+            }
+        ],
+        "comments-2": [
+            {
+                "user": {"login": "github-actions[bot]"},
+                "body": f"Deployment details\r\n📄 Preview: {preview_url}\r\n🔎 What changed: {preview_url}what-changed.html",
+            },
+            {
+                "user": {"login": "someone"},
+                "body": "📄 Preview: https://example.org/",
+            },
+            {"user": {"login": "github-actions[bot]"}, "body": None},
+        ],
+    }
+    for name, payload in data.items():
+        (tmp_path / f"{name}.json").write_text(json.dumps(payload))
+
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        '[ "$1" = api ]\n'
+        'case "$2" in\n'
+        "  'repos/{owner}/{repo}')\n"
+        '    [ "$3" = "--jq" ]\n'
+        '    jq -r "$4" "$FIXTURES/repo.json";;\n'
+        "  'repos/{owner}/{repo}/pulls')\n"
+        '    [ "$3 $4 $5 $6 $7" = "-X GET -f state=open -f" ]\n'
+        f'    [ "$8" = {shlex.quote(f"head={head}")} ]\n'
+        '    [ "$9" = "--jq" ]\n'
+        '    jq -r "${10}" "$FIXTURES/pulls.json";;\n'
+        "  'repos/{owner}/{repo}/issues/7/comments')\n"
+        '    [ "$3 $4" = "--paginate --jq" ]\n'
+        '    jq -r "$5" "$FIXTURES/comments-1.json" "$FIXTURES/comments-2.json";;\n'
+        "  *) exit 1;;\n"
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    rules = (
+        Path(__file__).resolve().parents[2]
+        / "plugins/asta-tools/skills/workspace/assets/workspace.mk"
+    )
+    result = subprocess.run(
+        ["make", "-f", str(rules), "deployed-url"],
+        cwd=repo,
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "FIXTURES": str(tmp_path)},
+        capture_output=True,
+    )
+    errors = {
+        "no PR": f"No PR for {branch} yet",
+        "detached": "Check out the branch used to open the PR",
+        "invalid remote": "Could not determine the GitHub owner for push remote origin",
+    }
+    if scenario in errors:
+        assert result.returncode != 0
+        assert errors[scenario] in result.stderr.decode()
+        assert result.stdout == b""
+    elif scenario == "main":
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == b"https://base.github.io/workspace/\n"
+    else:
+        assert result.returncode == 0, result.stderr
+        assert (
+            result.stdout.decode() == f"PR: {review_url}\n📄 Preview: {preview_url}\n"
+        )
+
+
 def test_shared_workflow_installs_cli_from_its_own_commit_for_all_projects() -> None:
     workflow = (
         Path(__file__).resolve().parents[2]

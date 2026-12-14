@@ -205,16 +205,38 @@ clean:
 dev:
 	@code --folder-uri "vscode-remote://dev-container+$$(printf '%s' "$$(pwd)" | xxd -p | tr -d '\n')/workspaces/$$(basename "$$(pwd)")"
 
-# Print the deployed URL the user can visit.
-# On main: the GitHub Pages root. On a feature branch: the PR's preview URL.
+# Print the Pages root on main or the PR preview on a feature branch.
+# The Claude cloud GitHub proxy supports REST.
 deployed-url:
-	@branch=$$(git rev-parse --abbrev-ref HEAD); \
-	if [ "$$branch" = "main" ]; then \
-		gh repo view --json owner,name -q '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
+	@set -eu; \
+	branch=$$(git symbolic-ref --quiet --short HEAD) || { \
+		echo "Check out the branch used to open the PR before running make deployed-url." >&2; exit 1; \
+	}; \
+	if [ "$$branch" = main ]; then \
+		gh api 'repos/{owner}/{repo}' --jq '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
 	else \
-		pr=$$(gh pr view --json url -q .url 2>/dev/null) || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
-		echo "PR: $$pr"; \
-		preview=$$(gh pr view --json comments -q '.comments[] | select(.body | test("Preview:")) | .body' 2>/dev/null | tail -1); \
+		ref="refs/heads/$$branch"; \
+		remote=$$(git for-each-ref --format='%(push:remotename)' "$$ref"); \
+		pushed_ref=$$(git for-each-ref --format='%(push:remoteref)' "$$ref"); \
+		if [ -z "$$pushed_ref" ] && [ "$$(git config --get push.default)" = upstream ]; then \
+			pushed_ref=$$(git for-each-ref --format='%(upstream:remoteref)' "$$ref"); \
+		fi; \
+		push_url=$$(git remote get-url --push "$${remote:-origin}" 2>/dev/null) || push_url=; \
+		head_owner=$$(printf '%s\n' "$$push_url" | sed -nE 's@^.*[/:]([[:alnum:]_-]+)/[^/]+/?$$@\1@p'); \
+		if [ -z "$$push_url" ]; then \
+			head_owner=$$(gh api 'repos/{owner}/{repo}' --jq .owner.login); \
+		elif [ -z "$$head_owner" ]; then \
+			echo "Could not determine the GitHub owner for push remote $${remote:-origin}." >&2; exit 1; \
+		fi; \
+		head_branch="$${pushed_ref#refs/heads/}"; \
+		pr=$$(gh api 'repos/{owner}/{repo}/pulls' -X GET -f state=open \
+			-f "head=$$head_owner:$${head_branch:-$$branch}" \
+			--jq '.[0] | select(.) | "\(.number) \(.html_url)"'); \
+		[ -n "$$pr" ] || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
+		echo "PR: $${pr#* }"; \
+		previews=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate \
+			--jq '.[] | select(.user.login == "github-actions[bot]") | (.body // "") | split("\n")[] | rtrimstr("\r") | select(startswith("📄 Preview: "))'); \
+		preview=$$(printf '%s\n' "$$previews" | tail -1); \
 		[ -n "$$preview" ] && echo "$$preview" || echo "(Preview URL not posted yet — CI may still be running.)"; \
 	fi
 

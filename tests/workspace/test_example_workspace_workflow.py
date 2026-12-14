@@ -891,7 +891,8 @@ def test_workspace_stable_gate_covers_the_jobs_that_cannot_flake():
     gate = jobs["workspace-ok"]
     assert gate["if"] == "always()"
     # A new job must be placed on purpose: required, or advisory on PRs.
-    required, advisory = {"scope", "python", "dom"}, {"tools", "comparison"}
+    required = {"scope", "python", "dom"}
+    advisory = {"tools", "cloud-workspace", "comparison"}
     assert set(jobs) - {"workspace-ok"} == required | advisory
     assert set(gate["needs"]) == required
     # The advisory jobs still gate a release: the release checks run this workflow.

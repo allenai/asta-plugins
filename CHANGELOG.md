@@ -66,6 +66,10 @@
 - Workspace `make check` creates temporary files under `${TMPDIR:-/tmp}` so it
   works in agent sandboxes.
 
+- The workspace skill includes repository setup for Claude Code on the web
+  and Codex Cloud. Setup installs the workspace's pinned Asta CLI and skill
+  and uses its CI Quarto pin when configured.
+
 - `asta autodiscovery` names the caller as `me` in API paths instead of reading
   the user id out of the access token, so it works with any token the service
   accepts, not only a JWT whose subject is the user id.

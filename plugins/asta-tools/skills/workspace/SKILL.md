@@ -17,7 +17,7 @@ Manage the writing/docs side of a research project: scaffold infrastructure as n
 Give the user a web URL for the rendered work. Two URL sources, pick based on your context:
 
 - **Local agent** (host, local dev container, or Codespace — the user can reach your port): run `make preview` in the background. Pass the URL Quarto prints (localhost on host/dev container; Codespaces-forwarded URL in a Codespace).
-- **Headless agent** (no user-reachable port): push the branch (see **Save**), then `make deployed-url` to fetch the deployed URL from GitHub Pages CI.
+- **Headless agent** (no user-reachable port): push the branch (see **Save**), then use `make deployed-url` to fetch the GitHub Pages URL, or read it from the PR's deployment comment.
 
 
 Run `asta workspace what-changed [ref]` and share the page.
@@ -48,12 +48,21 @@ Before opening any workspace PR, both local and headless agents run `make check`
 2. If `make check` passed and moved the pin, commit only that change as its own commit: `git commit -m "Move workspace pin to asta-plugins@<release>" -- .github/workflows/docs.yml`.
 3. If `make check` failed after moving the pin, leave the move uncommitted and run it again on the old release, pinned by commit so sync leaves it alone. Resolve the old release's commit with `git ls-remote https://github.com/allenai/asta-plugins.git 'refs/tags/<old release>^{}'`; if that exact peeled ref is absent, use `git ls-remote https://github.com/allenai/asta-plugins.git 'refs/tags/<old release>'` for a lightweight tag. Require one full 40-hex SHA before replacing the ref in `docs.yml`, then run `make check`. If that passes, the new release broke the build: commit the SHA pin as its own commit and say in the PR that the pin holds the old release and why. If it fails too, the new release isn't the cause: `git checkout -- .github/workflows/docs.yml` restores the old release (no pin commit has been made); fix the build and repeat the check before opening the PR.
 
-For a headless agent (the user only sees results via deployed URL):
+For a headless agent (the user only sees results via deployed URL), bootstrap
+`main` first if the repo is empty. Follow [repo setup](workflows/repo-setup.md),
+including its managed settings, private Pages check and initial-history
+reconciliation. On a repo with no commits, the first branch pushed becomes the
+default. Establish `main` before pushing a feature or Pages branch. A README
+created on GitHub has its own history. Fetch and merge it into an existing local
+workspace, preserving the workspace's files and commits. Never force-push past it.
 
-- **Bootstrap `main` if the repo is empty.** Follow [repo setup](workflows/repo-setup.md), including its managed settings, private Pages check and initial-history reconciliation. On a repo with no commits, the first branch pushed becomes the default — establish `main` before pushing a feature or Pages branch. A README created on GitHub has its own history; fetch and merge it into an existing local workspace before pushing, preserving the workspace's files and commits. Never force-push past it.
-- First save: keep the pin current (above), then `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill`, then `make deployed-url` and report the URL.
-- Subsequent saves: `git push`, `make deployed-url`.
-- After explicit merge approval: `gh pr merge`, `make deployed-url`.
+In Claude Code on the web or Codex Cloud, follow [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex)
+for PR creation. For a headless session with authenticated `gh`, use these
+commands:
+
+- On the first save, keep the pin current (above), then run `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill` and `make deployed-url`. Report the URL.
+- On subsequent saves, run `git push` and `make deployed-url`.
+- After explicit merge approval, run `gh pr merge`. Once GitHub confirms the merge, switch to `main` and run `make deployed-url` for the published site.
 
 Don't merge a PR without explicit user approval.
 
@@ -176,3 +185,93 @@ Copy `assets/devcontainer.json` to `.devcontainer/devcontainer.json`. If the pro
 
 - **Local container** (working on their machine without installs): run `make dev` to open VS Code attached to the local container.
 - **Codespaces** (browser-based access from anywhere): commit, push to a GitHub remote (creating one if needed, with [repo setup](workflows/repo-setup.md)), then `gh codespace create` and give the user the URL. Authenticate with `asta auth login` in the codespace terminal (persisted across rebuilds) or the optional `ASTA_TOKEN` Codespaces secret. Port 4848 raises a notification (`onAutoForward: notify`) and the forwarded preview URL is printed in the attach terminal. Open either link in a separate browser tab. `localhost:4848` in Simple Browser does not reach a browser-based codespace's forwarded port, and a private forwarded URL may fail in its embedded frame. Local VS Code can use **Ports → Preview in Editor**.
+
+### Cloud coding agents (Claude Code on the web, Codex)
+
+For an existing GitHub workspace, copy `assets/cloud-setup.sh` to
+`scripts/cloud-setup.sh` and commit it. Run it as the agent's user in a Debian
+or Ubuntu checkout on amd64 or arm64 with Git and `curl`. Setup uses sudo only
+when it needs to install system packages. It installs the Asta CLI at the upstream ref in
+`.github/workflows/docs.yml`. The workspace template uses a release tag. Use a
+[full commit SHA](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows#calling-a-reusable-workflow)
+to keep setup and CI on the same Asta revision. Branches and tags can move.
+For matching cloud and CI renders, set an exact release in the workspace
+job's `with.quarto-version`, such as `"1.7.29"`.
+Setup uses that release and rejects a conflicting `QUARTO_VERSION`. When the
+input is omitted or set to `release`, setup uses `QUARTO_VERSION` or falls back
+to the Asta image's Quarto release, while CI uses the current release.
+Setup also installs `make` and `gh` if missing.
+It installs a basic LaTeX toolchain when `paper/` exists. Set `PAPER_DIR`
+relative to the repository root for a different paper location. Add any extra
+TeX packages your paper needs to the environment. Workspace commands run
+without Asta gateway credentials.
+
+Prepend the tools directory in each fresh shell that runs workspace commands.
+The setup script installs into the home directory of the user that runs it.
+If environment setup and agent commands run as different users, run setup from
+the agent checkout before running `make check`.
+
+```bash
+export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
+```
+
+Setup also installs this skill from the same pinned archive into
+`~/.claude/skills/workspace/` and `~/.agents/skills/workspace/`. Setup updates
+copies it manages and preserves existing user-installed copies.
+Commit `assets/AGENTS.md` as `AGENTS.md` (merge it into an existing one) and
+`assets/CLAUDE.md`, which imports it, as `CLAUDE.md`.
+
+- **Claude Code on the web.** Connect GitHub to the workspace and start the
+  session with the workspace as its working repository. With the hosted
+  [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy),
+  attach `allenai/asta-plugins` as a second repository to allow the pinned archive
+  download. In a multi-repository session, ask Claude to run
+  `bash scripts/cloud-setup.sh` in the workspace and read the installed
+  `~/.claude/skills/workspace/SKILL.md` before working. The hosted service
+  [only loads repository hooks in single-repository sessions outside Projects](https://code.claude.com/docs/en/cloud-environments#limitations-in-cloud-sessions).
+  For those sessions, when the environment can fetch the archive, merge
+  `assets/claude-settings.json` into `.claude/settings.json`. Its
+  [SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) runs
+  setup on cloud startup and reloads the installed skill. If the first LaTeX
+  install exceeds the hook's 15-minute timeout, run setup from the workspace
+  checkout or increase the hook timeout.
+- **Codex Cloud.** Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
+  to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
+  command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
+  If the workflow pin changes on the task branch, rerun setup from that checkout.
+- **Network.** Allow GitHub (`github.com`, `codeload.github.com`,
+  `release-assets.githubusercontent.com` and `objects.githubusercontent.com`),
+  `pypi.org`, `files.pythonhosted.org` and the system's apt mirrors.
+  Setup and `make check` both fetch the pinned `asta-plugins` source archive.
+
+Run `make check` and use the product's GitHub integration to open the PR once
+the user has authorized the push. `make deployed-url` reads the **Preview**
+link from the PR's [workspace deploy comment](https://github.com/allenai/asta-plugins/blob/main/.github/workflows/workspace-quarto-site.yml)
+through the REST API, so it works wherever `gh api` is authenticated, including
+an Anthropic-hosted Claude Code session's [built-in GitHub proxy](https://code.claude.com/docs/en/cloud-environments#work-with-github-issues-and-pull-requests).
+For a fork PR, set `GH_REPO` to `owner/repo` of the base repository if `gh`
+defaults to the fork.
+Otherwise read the link from the PR. Codex Cloud (Legacy) removes setup secrets
+before the agent phase, so a `GH_TOKEN` stored as a setup secret is unavailable
+to preview commands.
+
+#### Hosted smoke test
+
+Use a disposable workspace with Pages previews already enabled. Start a fresh
+session on each service with the setup above and leave `ASTA_TOKEN` and
+`GH_TOKEN` unconfigured. Ask the agent to use the `workspace` skill,
+make a small visible edit to a Quarto page, and run `make check` in a fresh
+shell. Verify that the CLI and skill are available before the edit. In a Claude
+session with two attached repositories, verify that the agent runs the setup
+and reads the installed skill. In Codex, verify the environment's install step
+provisions the tools and skill before the agent starts.
+
+With permission to push, have each agent open its own PR through the service's
+GitHub integration and return the Pages URL from the deployment comment.
+Open each preview and verify the edit appears. Record the session and PR links
+with the test results. The repository's CI smoke tests exercise the Claude
+startup hook command and the Codex install sequence in minimal Ubuntu
+containers, then render a workspace using the CLI built from the commit under
+test, without credentials. The hosted
+smoke test checks skill discovery, network restrictions, GitHub writes, and
+preview retrieval in the two services.

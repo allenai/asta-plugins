@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"${CLAUDE_CODE_REMOTE:-}\" = true ]; then\n  cd \"$CLAUDE_PROJECT_DIR\" && bash scripts/cloud-setup.sh >&2 &&\n    printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"reloadSkills\":true}}'\nfi",
+            "timeout": 900
+          }
+        ]
+      }
+    ]
+  }
+}
