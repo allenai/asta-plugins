@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A workspace's `make check` now fails when the evidence filter reports an
+  `.ev` span with an unknown key or no quote. These diagnostics were printed
+  during the render but did not fail the check.
+
 - Install Asta skills in OpenCode v2 with `npx skills add`. CI verifies that
   OpenCode discovers every installed skill.
 
