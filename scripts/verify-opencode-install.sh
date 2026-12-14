@@ -4,21 +4,29 @@
 #
 # Usage: scripts/verify-opencode-install.sh
 #
-# `opencode` must be on PATH. SKILLS_CLI_BIN selects a locked skills CLI;
+# `opencode` must be on PATH. SKILLS_CLI_BIN selects a skills CLI executable;
 # otherwise the public `npx skills` install path is used.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
-skills_cli=(npx -y "${SKILLS_CLI:-skills@latest}")
-if [[ -n "${SKILLS_CLI_BIN:-}" ]]; then
-  skills_cli=("$SKILLS_CLI_BIN")
-fi
 for tool in opencode python3; do
   if ! command -v "$tool" >/dev/null; then
     echo "  ✗ $tool is required" >&2
     exit 1
   fi
 done
+
+skills_tool="${SKILLS_CLI_BIN:-npx}"
+if ! skills_bin="$(type -P -- "$skills_tool")"; then
+  echo "  ✗ $skills_tool must be executable" >&2
+  exit 1
+fi
+# Preserve relative executable paths when moving into the isolated project.
+[[ "$skills_bin" = /* ]] || skills_bin="$PWD/$skills_bin"
+skills_cli=("$skills_bin")
+if [[ -z "${SKILLS_CLI_BIN:-}" ]]; then
+  skills_cli+=(-y "${SKILLS_CLI:-skills@latest}")
+fi
 
 TMPHOME="$(mktemp -d)"
 trap 'rm -rf "$TMPHOME"' EXIT
@@ -45,7 +53,60 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
+
+
+def wait_for_server_url(stdout):
+    deadline = time.monotonic() + 20
+    pending = b""
+    while (remaining := deadline - time.monotonic()) > 0:
+        if not select.select([stdout], [], [], remaining)[0]:
+            break
+        chunk = os.read(stdout.fileno(), 4096)
+        if not chunk:
+            sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
+        # A readable pipe can contain only part of a line.
+        *lines, pending = (pending + chunk).split(b"\n")
+        for line in lines:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(message, dict):
+                url = message.get("url")
+                if isinstance(url, str) and url:
+                    return url.rstrip("/")
+    sys.exit("==> FAILED: OpenCode did not report its server URL within 20 seconds")
+
+
+def load_skills(server, request, expected):
+    opener = build_opener(ProxyHandler({}))
+    loaded = None
+    last_error = ""
+    # OpenCode starts listening before its skill discovery plugins finish.
+    deadline = time.monotonic() + 20
+    while server.poll() is None and (remaining := deadline - time.monotonic()) > 0:
+        try:
+            with opener.open(request, timeout=min(5, remaining)) as response:
+                loaded = {skill["id"]: skill["path"] for skill in json.load(response)["data"]}
+        except HTTPError as error:
+            error.close()
+            last_error = f"HTTP {error.code}"
+            if error.code < 500:
+                sys.exit(f"==> FAILED: OpenCode skill API returned {last_error}")
+        except (URLError, TimeoutError, ConnectionError) as error:
+            last_error = type(error).__name__
+        else:
+            if expected <= loaded.keys():
+                return loaded
+        time.sleep(0.25)
+    if loaded is None:
+        reason = "OpenCode exited" if server.poll() is not None else "timed out"
+        detail = f" ({last_error})" if last_error else ""
+        sys.exit(f"==> FAILED: OpenCode skill API {reason}{detail}")
+    return loaded
+
 
 repo, skills_dir = (Path(arg).resolve() for arg in sys.argv[1:])
 expected = {p.parent.name for p in repo.glob("plugins/*/skills/*/SKILL.md")}
@@ -54,38 +115,33 @@ if not expected:
 
 password = secrets.token_hex()
 auth = base64.b64encode(f"opencode:{password}".encode()).decode()
-opener = build_opener(ProxyHandler({}))
+server_env = {
+    name: value
+    for name, value in os.environ.items()
+    if not name.startswith("OPENCODE_")
+    and name not in {"CLAUDE_CONFIG_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS"}
+}
+server_env["OPENCODE_PASSWORD"] = password
 with subprocess.Popen(
     ["opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
-    text=True,
-    env={**os.environ, "OPENCODE_PASSWORD": password},
+    env=server_env,
 ) as server:
     try:
-        if not select.select([server.stdout], [], [], 20)[0]:
-            sys.exit("==> FAILED: OpenCode did not start within 20 seconds")
-        ready = server.stdout.readline()
-        if not ready:
-            sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
+        url = wait_for_server_url(server.stdout)
         request = Request(
-            f"{json.loads(ready)['url']}/api/skill",
+            f"{url}/api/skill",
             headers={"Authorization": f"Basic {auth}"},
         )
-        # OpenCode starts listening before its skill discovery plugins finish.
-        deadline = time.monotonic() + 20
-        while True:
-            with opener.open(request, timeout=5) as response:
-                loaded = {skill["id"]: skill["path"] for skill in json.load(response)["data"]}
-            if expected <= loaded.keys() or time.monotonic() >= deadline:
-                break
-            time.sleep(0.25)
+        loaded = load_skills(server, request, expected)
     finally:
         server.terminate()
         try:
             server.wait(timeout=5)
         except subprocess.TimeoutExpired:
             server.kill()
+            server.wait()
 
 fail = False
 for name in sorted(expected):
