@@ -43,7 +43,7 @@ npx plugins add allenai/asta-plugins
 # Skills only (loose skill files).
 npx skills add allenai/asta-plugins -g
 
-# OpenCode (skills into ~/.config/opencode/skills).
+# OpenCode (skills into ~/.agents/skills, which OpenCode reads).
 npx skills add allenai/asta-plugins -g -a opencode
 
 # Claude Code marketplace (alternative to npx plugins)

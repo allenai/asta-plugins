@@ -26,7 +26,9 @@ trap 'rm -rf "$TMPHOME"' EXIT
 export HOME="$TMPHOME" XDG_CONFIG_HOME="$TMPHOME/.config" \
   XDG_CACHE_HOME="$TMPHOME/.cache" XDG_DATA_HOME="$TMPHOME/.local/share" \
   XDG_STATE_HOME="$TMPHOME/.local/state" npm_config_cache="$TMPHOME/.npm"
-SKILLS_DIR="$XDG_CONFIG_HOME/opencode/skills"
+# `skills add -g -a opencode` writes to the shared ~/.agents/skills dir, which
+# OpenCode reads; it does not use ~/.config/opencode/skills.
+SKILLS_DIR="$HOME/.agents/skills"
 mkdir -p "$XDG_CONFIG_HOME/opencode" "$TMPHOME/project"
 
 echo "==> Installing asta skills for OpenCode (HOME=$TMPHOME)"
