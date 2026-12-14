@@ -2,9 +2,9 @@
 
 ## Unreleased
 
-- The workspace skill includes repository setup for Claude Code on the web
-  and Codex Cloud. Setup installs the workspace's pinned Asta CLI and skill
-  and uses its CI Quarto pin when configured.
+- A workspace's `make check` now fails when the evidence filter reports an
+  `.ev` span with an unknown key or no quote. These diagnostics were printed
+  during the render but did not fail the check.
 
 - Install Asta skills in OpenCode v2 with `npx skills add`. CI verifies that
   OpenCode discovers every installed skill.
@@ -65,6 +65,10 @@
 
 - Workspace `make check` creates temporary files under `${TMPDIR:-/tmp}` so it
   works in agent sandboxes.
+
+- The workspace skill includes repository setup for Claude Code on the web
+  and Codex Cloud. Setup installs the workspace's pinned Asta CLI and skill
+  and uses its CI Quarto pin when configured.
 
 - `asta autodiscovery` names the caller as `me` in API paths instead of reading
   the user id out of the access token, so it works with any token the service

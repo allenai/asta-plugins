@@ -83,11 +83,15 @@ if [ ! -f _site/index.html ]; then
   exit 1
 fi
 
-# Fail on Quarto warnings (broken citations, dead links, etc.), surfacing them
-# in the CI step summary when available.
-warnings=$(sed 's/\x1b\[[0-9;]*m//g' quarto-render.log | grep -E '\[WARNING\]|^WARN:' || true)
+# Fail on Quarto warnings (broken citations, dead links, etc.) and on the
+# evidence filter's diagnostics (unknown .ev key, .ev span with no quote),
+# surfacing them in the CI step summary when available.
+escape=$(printf '\033')
+warnings=$(sed "s/${escape}\[[0-9;]*m//g" quarto-render.log |
+  grep -E -e '\[WARNING\]|^WARN:' \
+    -e '^\[evidence\] \.ev span (references unknown key "|with no quote= \(or resolvable key\): ")' || true)
 if [ -n "$warnings" ]; then
-  echo "::error::Quarto warnings found (broken citations, dead links, etc.):"
+  echo "::error::Quarto warnings found (broken citations, dead links, unresolved evidence, etc.):"
   echo "$warnings"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     { echo "## ⚠️ Quarto warnings"; echo '```'; echo "$warnings"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
