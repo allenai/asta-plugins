@@ -36,14 +36,17 @@ def run_check(tmp_path, render_output):
     [
         '[evidence] .ev span references unknown key "k1": "a claim"',
         '[evidence] .ev span with no quote= (or resolvable key): "a claim"',
+        "[WARNING] unresolved citation",
+        "WARN: broken link",
     ],
 )
-def test_evidence_filter_diagnostics_fail_the_check(tmp_path, diagnostic, color):
+def test_render_warnings_fail_the_check(tmp_path, diagnostic, color):
     render_output = f"{color}{diagnostic}\x1b[0m" if color else diagnostic
     result = run_check(tmp_path, render_output)
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "unresolved evidence" in result.stdout
-    assert diagnostic in result.stdout
+    _, separator, summary = result.stdout.partition("::error::Quarto warnings found")
+    assert separator, result.stdout
+    assert diagnostic in summary.splitlines()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell stub")
