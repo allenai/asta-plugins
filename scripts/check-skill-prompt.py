@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Verify complete Asta skill descriptions in the prompt sent to the model."""
+"""Verify Asta skills in the prompt sent to the model.
+
+Claude Code must show each full description. Codex 0.177+ omits descriptions by
+default (`features.omit_skill_descriptions`), so for Codex the check requires
+each skill's name and SKILL.md path, and verifies a description only if rendered.
+"""
 
 from __future__ import annotations
 
@@ -190,6 +195,8 @@ def main() -> int:
                 failures.append(f"{key}: missing or invalid SKILL.md path suffix")
                 continue
             entry = match["description"] or ""
+            if not entry:
+                continue
         else:
             want = want.replace("<", "&lt;").replace(">", "&gt;")
         got = squash(entry)
@@ -206,9 +213,8 @@ def main() -> int:
         print(f"  ✗ {failure}", file=sys.stderr)
     if failures:
         return 1
-    print(
-        f"  ✓ {harness} prompt: all {len(expected)} skills shown with full descriptions"
-    )
+    detail = "SKILL.md paths" if is_codex else "full descriptions"
+    print(f"  ✓ {harness} prompt: all {len(expected)} skills shown with {detail}")
     return 0
 
 

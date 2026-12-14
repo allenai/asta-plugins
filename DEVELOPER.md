@@ -81,7 +81,7 @@ make format    # auto-fix formatting
 
 ### CI tool updates
 
-CI installs Claude Code, Codex, and `plugins` from the
+CI installs Claude Code, Codex, OpenCode, `plugins`, and `skills` from the
 [npm lockfile](ci-tools/package-lock.json) and records the installed
 versions in the run summary. Dependabot checks for releases every day, including
 weekends, and opens a separate PR for each update. The schedule skips the
@@ -89,8 +89,9 @@ release-age delay to test new releases within about a day. CI runs those PRs wit
 read-only repository permissions in the jobs that execute the CLI tools.
 
 Auto-merge relies on the `main` ruleset requiring `tests-ok`, which covers the
-Python tests and both model-visible skill checks. Major releases follow the same
-auto-merge path as other releases. An update that fails CI stays open, unmerged.
+Python tests and the skill checks for Claude Code, Codex, and OpenCode. Major
+releases follow the same auto-merge path as other releases. An update that
+fails CI stays open, unmerged.
 
 Dependabot also checks the dev container's [`skills` lockfile](image/skills-cli/package-lock.json)
 weekly. These updates use the same auto-merge workflow. For pull requests that
