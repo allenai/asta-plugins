@@ -216,19 +216,23 @@ export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
 ```
 
 Setup also installs this skill from the same pinned archive into
-`~/.claude/skills/workspace/` and `~/.agents/skills/workspace/`, so the
-workspace repo doesn't commit a copy and the skill follows the workflow pin.
+`~/.claude/skills/workspace/` and `~/.agents/skills/workspace/`. Setup updates
+copies it manages and preserves existing user-installed copies.
 Commit `assets/AGENTS.md` as `AGENTS.md` (merge it into an existing one) and
 `assets/CLAUDE.md`, which imports it, as `CLAUDE.md`.
 
-- **Claude Code on the web.** Commit `assets/claude-settings.json` as
-  `.claude/settings.json` (merge its `hooks` into an existing file). Its
+- **Claude Code on the web.** Connect GitHub to the workspace and start the
+  session with the workspace as its working repository. With the hosted
+  [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy),
+  attach `allenai/asta-plugins` as a second repository to allow the pinned archive
+  download. In a multi-repository session, ask Claude to run
+  `bash scripts/cloud-setup.sh` in the workspace and read the installed
+  `~/.claude/skills/workspace/SKILL.md` before working. The hosted service
+  [only loads repository hooks in single-repository sessions outside Projects](https://code.claude.com/docs/en/cloud-environments#limitations-in-cloud-sessions).
+  For those sessions, when the environment can fetch the archive, merge
+  `assets/claude-settings.json` into `.claude/settings.json`. Its
   [SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) runs
-  setup before a cloud session starts and does nothing locally. Connect GitHub
-  to the workspace. Start the session with the workspace as its working
-  repository and attach the public `allenai/asta-plugins` repository so the
-  [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy)
-  allows the pinned source archive.
+  setup on cloud startup and reloads the installed skill.
 - **Codex Cloud.** Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
   to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
   command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
@@ -243,6 +247,8 @@ the user has authorized the push. `make deployed-url` reads the **Preview**
 link from the PR's [workspace deploy comment](https://github.com/allenai/asta-plugins/blob/main/.github/workflows/workspace-quarto-site.yml)
 through the REST API, so it works wherever `gh api` is authenticated, including
 an Anthropic-hosted Claude Code session's [built-in GitHub proxy](https://code.claude.com/docs/en/cloud-environments#work-with-github-issues-and-pull-requests).
+For a fork PR, set `GH_REPO` to `owner/repo` of the base repository if `gh`
+defaults to the fork.
 Otherwise read the link from the PR. Codex Cloud (Legacy) removes setup secrets
 before the agent phase, so a `GH_TOKEN` stored as a setup secret is unavailable
 to preview commands.
@@ -253,14 +259,17 @@ Use a disposable workspace with Pages previews already enabled. Start a fresh
 session on each service with the setup above and leave `ASTA_TOKEN` and
 `GH_TOKEN` unconfigured. Ask the agent to use the `workspace` skill,
 make a small visible edit to a Quarto page, and run `make check` in a fresh
-shell. Verify that Claude's SessionStart hook and the Codex environment's install
-step provision the CLI and skill before the agent starts.
+shell. Verify that the CLI and skill are available before the edit. In a Claude
+session with two attached repositories, verify that the agent runs the setup
+and reads the installed skill. In Codex, verify the environment's install step
+provisions the tools and skill before the agent starts.
 
 With permission to push, have each agent open its own PR through the service's
 GitHub integration and return the Pages URL from the deployment comment.
 Open each preview and verify the edit appears. Record the session and PR links
-with the test results. The repository's CI smoke test starts each setup
-sequence in a minimal Ubuntu container and renders a managed workspace with
-the CLI built from the commit under test, without credentials. The hosted
+with the test results. The repository's CI smoke tests exercise the Claude
+startup hook command and the Codex install sequence in minimal Ubuntu
+containers, then render a workspace using the CLI built from the commit under
+test, without credentials. The hosted
 smoke test checks skill discovery, network restrictions, GitHub writes, and
 preview retrieval in the two services.

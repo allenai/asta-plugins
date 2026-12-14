@@ -1006,6 +1006,81 @@ def test_full_and_managed_makefiles_share_their_build_recipes() -> None:
     assert "ASTA_WORKSPACE_ARCHIVE" not in recipe(full, "workspace-assets")
 
 
+@pytest.mark.parametrize("fork", [False, True])
+def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, fork: bool):
+    if shutil.which("make") is None:
+        pytest.skip("make not installed")
+    repo = tmp_path / "workspace"
+    repo.mkdir()
+    branch = "topic/quarto+tex&refs#1"
+    commands = [
+        ["init", "-q", "-b", branch],
+        [
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-qm",
+            "Start workspace",
+            "--allow-empty",
+        ],
+        ["remote", "add", "origin", "https://github.com/base/workspace.git"],
+    ]
+    head = f"base:{branch}"
+    if fork:
+        commands.extend(
+            [
+                ["remote", "add", "fork", "https://github.com/base/workspace.git"],
+                [
+                    "remote",
+                    "set-url",
+                    "--push",
+                    "fork",
+                    "git@github.com:author/workspace.git",
+                ],
+                ["config", f"branch.{branch}.pushRemote", "fork"],
+                ["config", "remote.fork.push", "refs/heads/*:refs/heads/published/*"],
+            ]
+        )
+        head = f"author:published/{branch}"
+    for command in commands:
+        subprocess.run(["git", *command], cwd=repo, check=True)
+
+    gh = tmp_path / "gh"
+    gh.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        '[ "$1" = api ]\n'
+        'case "$2" in\n'
+        "  'repos/{owner}/{repo}/pulls')\n"
+        '    [ "$3 $4 $5 $6 $7" = "-X GET -f state=open -f" ]\n'
+        f'    [ "$8" = {shlex.quote(f"head={head}")} ]\n'
+        "    echo '7 https://github.com/base/workspace/pull/7';;\n"
+        "  'repos/{owner}/{repo}/issues/7/comments')\n"
+        "    echo '📄 Preview: https://base.github.io/workspace/pr-preview/pr-7/';;\n"
+        "  *) exit 1;;\n"
+        "esac\n"
+    )
+    gh.chmod(0o755)
+    rules = (
+        Path(__file__).resolve().parents[2]
+        / "plugins/asta-tools/skills/workspace/assets/workspace.mk"
+    )
+    result = subprocess.run(
+        ["make", "-f", str(rules), "deployed-url"],
+        cwd=repo,
+        env={"PATH": f"{tmp_path}:{os.environ['PATH']}"},
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "PR: https://github.com/base/workspace/pull/7",
+        "📄 Preview: https://base.github.io/workspace/pr-preview/pr-7/",
+    ]
+
+
 def test_shared_workflow_installs_cli_from_its_own_commit_for_all_projects() -> None:
     workflow = (
         Path(__file__).resolve().parents[2]

@@ -93,11 +93,36 @@ if [[ ! -s "$skill_src/SKILL.md" ]]; then
   echo "asta-plugins@$ref has no workspace skill." >&2
   exit 1
 fi
-for skills_dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+install_skill() (
+  skills_dir=$1
+  destination="$skills_dir/workspace"
   mkdir -p "$skills_dir"
-  rm -rf -- "$skills_dir/workspace"
-  cp -R "$skill_src" "$skills_dir/workspace"
-done
+  exec 9>"$skills_dir/.asta-workspace.lock"
+  flock 9
+  if [[ -e "$destination" || -L "$destination" ]]; then
+    if [[ -L "$destination" || ! -f "$destination/.asta-cloud-managed" ]]; then
+      echo "Keeping existing workspace skill at $destination." >&2
+      exit 0
+    fi
+  fi
+
+  staging=$(mktemp -d "$skills_dir/.workspace.XXXXXXXX")
+  trap '
+    if [[ -d "$staging/previous" && ! -e "$destination" && ! -L "$destination" ]]; then
+      mv -T -- "$staging/previous" "$destination" || exit 1
+    fi
+    rm -rf -- "$staging"
+  ' EXIT
+  trap 'exit 1' HUP INT TERM
+  cp -R -- "$skill_src" "$staging/new"
+  touch "$staging/new/.asta-cloud-managed"
+  if [[ -d "$destination" ]]; then
+    mv -T -- "$destination" "$staging/previous"
+  fi
+  mv -T -- "$staging/new" "$destination"
+)
+install_skill "$HOME/.claude/skills"
+install_skill "$HOME/.agents/skills"
 
 # Use the installed CLI's YAML dependency so only the workspace job selects Quarto.
 workflow_quarto=$("$tool_dir/tools/asta/bin/python" - "$workflow" "$ref" <<'PY'

@@ -205,18 +205,34 @@ clean:
 dev:
 	@code --folder-uri "vscode-remote://dev-container+$$(printf '%s' "$$(pwd)" | xxd -p | tr -d '\n')/workspaces/$$(basename "$$(pwd)")"
 
-# Print the deployed URL the user can visit.
-# On main: the GitHub Pages root. On a feature branch: the PR's preview URL.
-# REST only, so it also works through Claude Code's cloud GitHub proxy.
+# Print the Pages root on main or the PR preview on a feature branch.
+# The Claude cloud GitHub proxy supports REST.
 deployed-url:
-	@branch=$$(git rev-parse --abbrev-ref HEAD); \
-	if [ "$$branch" = "main" ]; then \
+	@set -eu; \
+	branch=$$(git rev-parse --abbrev-ref HEAD); \
+	if [ "$$branch" = main ]; then \
 		gh api 'repos/{owner}/{repo}' --jq '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
 	else \
-		pr=$$(gh api "repos/{owner}/{repo}/pulls?state=open&head={owner}:$$branch" --jq '.[0] | select(.) | "\(.number) \(.html_url)"' 2>/dev/null); \
+		ref="refs/heads/$$branch"; \
+		remote=$$(git for-each-ref --format='%(push:remotename)' "$$ref"); \
+		pushed_ref=$$(git for-each-ref --format='%(push:remoteref)' "$$ref"); \
+		if [ -z "$$pushed_ref" ] && [ "$$(git config --get push.default)" = upstream ]; then \
+			pushed_ref=$$(git for-each-ref --format='%(upstream:remoteref)' "$$ref"); \
+		fi; \
+		push_url=$$(git remote get-url --push "$${remote:-origin}" 2>/dev/null) || push_url=; \
+		head_owner=$$(printf '%s\n' "$$push_url" | sed -nE 's@^.*[/:]([[:alnum:]_-]+)/[^/]+/?$$@\1@p'); \
+		if [ -z "$$head_owner" ]; then \
+			head_owner=$$(gh api 'repos/{owner}/{repo}' --jq .owner.login); \
+		fi; \
+		head_branch="$${pushed_ref#refs/heads/}"; \
+		pr=$$(gh api 'repos/{owner}/{repo}/pulls' -X GET -f state=open \
+			-f "head=$$head_owner:$${head_branch:-$$branch}" \
+			--jq '.[0] | select(.) | "\(.number) \(.html_url)"'); \
 		[ -n "$$pr" ] || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
 		echo "PR: $${pr#* }"; \
-		preview=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate --jq '.[] | select(.body | test("Preview:")) | .body' 2>/dev/null | tail -1); \
+		previews=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate \
+			--jq '.[] | select(.user.login == "github-actions[bot]") | .body | split("\n")[0] | select(startswith("📄 Preview: "))'); \
+		preview=$$(printf '%s\n' "$$previews" | tail -1); \
 		[ -n "$$preview" ] && echo "$$preview" || echo "(Preview URL not posted yet — CI may still be running.)"; \
 	fi
 

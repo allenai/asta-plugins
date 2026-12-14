@@ -66,9 +66,18 @@ quarto_version=1.7.29
 if [[ "$1" == claude ]]; then
   quarto_version=1.7.31
   printf '    with:\n      quarto-version: "%s"\n' "$quarto_version" >> .github/workflows/docs.yml
+  mkdir .claude
+  cp "$assets/claude-settings.json" .claude/settings.json
+  git add .claude/settings.json
   broken_quarto="$scratch/home/.local/share/asta-workspace/quarto-$quarto_version/bin"
   mkdir -p "$broken_quarto"
   touch "$broken_quarto/quarto"
+fi
+claude_skill="$scratch/home/.claude/skills/workspace"
+mkdir -p "$claude_skill"
+printf '%s\n' 'Existing workspace skill' > "$claude_skill/SKILL.md"
+if [[ "$1" == claude ]]; then
+  touch "$claude_skill/.asta-cloud-managed"
 fi
 cp "$assets/Makefile.managed" Makefile
 cp "$assets/gitignore" .gitignore
@@ -77,20 +86,37 @@ printf '%s\n' '---' 'title: Cloud workspace smoke test' '---' > index.qmd
 git add .github .gitignore scripts "${instructions[@]}" Makefile _quarto.yml index.qmd
 
 # Use a fresh home and shell with no Asta or GitHub credentials.
-clean_shell=(
+clean_env=(
   env -i "HOME=$scratch/home" "PATH=$scratch/bin:$PATH" CI=true
   "CHECKOUT_ARCHIVE=$checkout_archive" "CHECKOUT_ARCHIVE_URL=$archive_url" "REAL_CURL=$(command -v curl)"
-  bash --noprofile --norc -eu
 )
+clean_shell=("${clean_env[@]}" bash --noprofile --norc -eu)
 
 # Codex runs setup before the agent phase; Claude runs it from a SessionStart hook.
 if [[ "$1" == codex ]]; then
   "${clean_shell[@]}" scripts/cloud-setup.sh
+else
+  hook=$(python3 - <<'PY'
+import json
+from pathlib import Path
+
+config = json.loads(Path(".claude/settings.json").read_text())
+(startup,) = (entry for entry in config["hooks"]["SessionStart"]
+              if entry["matcher"] == "startup")
+(command,) = startup["hooks"]
+assert command["type"] == "command"
+print(command["command"])
+PY
+  )
+  test -z "$("${clean_shell[@]}" -c "$hook")"
+  grep -Fx 'Existing workspace skill' "$claude_skill/SKILL.md"
+  (
+    cd "$scratch"
+    "${clean_env[@]}" CLAUDE_CODE_REMOTE=true "CLAUDE_PROJECT_DIR=$scratch/workspace" \
+      bash --noprofile --norc -eu -c "$hook"
+  ) | python3 -c 'import json, sys; assert json.load(sys.stdin)["hookSpecificOutput"] == {"hookEventName": "SessionStart", "reloadSkills": True}'
 fi
 "${clean_shell[@]}" -s -- "$1" "$expected_version" "$quarto_version" "$scratch/python" <<'AGENT_SHELL'
-if [[ "$1" == claude ]]; then
-  bash scripts/cloud-setup.sh
-fi
 export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
 test "$(command -v asta)" = "$HOME/.local/share/asta-workspace/bin/asta"
 test "$(asta --version)" = "asta, version $2"
@@ -105,10 +131,14 @@ if [[ "$1" == claude ]]; then
 fi
 AGENT_SHELL
 
-# Setup installs the skill from the pinned archive; the repo carries no copy.
-for skills_dir in .claude/skills .agents/skills; do
-  cmp "$skill/SKILL.md" "$scratch/home/$skills_dir/workspace/SKILL.md"
-done
+# Setup installs or updates managed skills and preserves existing custom skills.
+cmp "$skill/SKILL.md" "$scratch/home/.agents/skills/workspace/SKILL.md"
+if [[ "$1" == claude ]]; then
+  cmp "$skill/SKILL.md" "$claude_skill/SKILL.md"
+else
+  grep -Fx 'Existing workspace skill' "$claude_skill/SKILL.md"
+  test ! -e "$claude_skill/.asta-cloud-managed"
+fi
 test -s .asta/cache/workspace.mk
 shopt -s nullglob
 cached_archives=(.asta/cache/archives/*)
