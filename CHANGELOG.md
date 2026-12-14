@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A workspace's `make check` now fails when the evidence filter reports an
+  `.ev` span with an unknown key or no quote. These diagnostics were printed
+  during the render but did not fail the check.
+
 - The autodiscovery skill's local workflow gives a pip install for machines
   without uv, says where a local run's results are, and corrects its
   `--dedupe` note.
