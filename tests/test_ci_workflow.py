@@ -589,36 +589,71 @@ def test_freshness_checks_for_opencode_and_skills_updates(tmp_path):
     ]
 
 
-def test_opencode_verifier_handles_noisy_startup_and_invalid_responses(tmp_path):
+@pytest.mark.parametrize("result_kind", ["success", "outside-install", "redirect"])
+def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
     installer = tmp_path / "skills"
-    installer.write_text("#!/bin/sh\nexit 0\n")
+    installer.write_text(
+        "#!/bin/bash\n"
+        + dedent("""\
+            set -eu
+            if [[ -n "${OPENCODE_CONFIG+x}${OPENCODE_USERNAME+x}${CLAUDE_CONFIG_DIR+x}${XDG_CONFIG_DIRS+x}${XDG_DATA_DIRS+x}" ]]; then
+                exit 1
+            fi
+            mkdir -p "$HOME/.agents/skills"
+            """)
+    )
     installer.chmod(0o755)
     opencode = tmp_path / "opencode"
     opencode.write_text(
         f"#!{sys.executable}\n"
         + dedent("""\
+            import base64
             import json
             import os
             import time
             from http.server import BaseHTTPRequestHandler, HTTPServer
             from pathlib import Path
 
-            skill_dir = Path.home() / ".agents/skills"
+            project = Path.cwd()
+            home = Path.home()
+            assert home.parent == project.parent and home != project
+            assert (home / ".agents/skills").is_dir()
+            assert "OPENCODE_USERNAME" not in os.environ
+            auth = "Basic " + base64.b64encode(
+                ("opencode:" + os.environ["OPENCODE_PASSWORD"]).encode()
+            ).decode()
+            result_kind = os.environ["ASTA_TEST_RESULT_KIND"]
+            skill_dir = home / ".agents/skills"
+            if result_kind == "outside-install":
+                skill_dir = skill_dir.with_name("skills-backup")
             inventory = {"data": [
                 {"id": name, "path": str(skill_dir / name / "SKILL.md")}
                 for name in json.loads(os.environ["ASTA_TEST_SKILL_NAMES"])
             ]}
-            bodies = iter([b"{", b'{"data":[{}]}', json.dumps(inventory).encode()])
+            bodies = iter([None, b"{", b'{"data":[{}]}', json.dumps(inventory).encode()])
 
             class SkillsHandler(BaseHTTPRequestHandler):
                 def do_GET(self):
+                    if self.path != "/api/skill" or self.headers.get("Authorization") != auth:
+                        self.send_error(401)
+                        return
+                    if result_kind == "redirect":
+                        self.send_response(302)
+                        self.send_header("Location", "/other")
+                        self.end_headers()
+                        return
                     body = next(bodies)
+                    if body is None:
+                        self.wfile.write(b"invalid HTTP status\\r\\n")
+                        return
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(body)
 
             with HTTPServer(("127.0.0.1", 0), SkillsHandler) as server:
                 print("starting OpenCode", flush=True)
+                print(json.dumps({"url": f"http://localhost:{server.server_port}"}), flush=True)
+                print('{"url":"http://127.0.0.1:65536"}', flush=True)
                 print('{"url":', end="", flush=True)
                 time.sleep(0.2)
                 print(f'"http://127.0.0.1:{server.server_port}"}}', flush=True)
@@ -634,10 +669,23 @@ def test_opencode_verifier_handles_noisy_startup_and_invalid_responses(tmp_path)
             "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
             "SKILLS_CLI_BIN": str(installer),
             "ASTA_TEST_SKILL_NAMES": json.dumps(names),
+            "ASTA_TEST_RESULT_KIND": result_kind,
+            "OPENCODE_CONFIG": "ambient.json",
+            "OPENCODE_USERNAME": "ambient-user",
+            "CLAUDE_CONFIG_DIR": "ambient-claude",
+            "XDG_CONFIG_DIRS": "ambient-config",
+            "XDG_DATA_DIRS": "ambient-data",
         },
         timeout=30,
         capture_output=True,
         text=True,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert f"OpenCode loads all {len(names)} asta skills" in result.stdout
+    if result_kind == "success":
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"OpenCode loads all {len(names)} asta skills" in result.stdout
+    else:
+        assert result.returncode == 1, result.stdout + result.stderr
+        if result_kind == "outside-install":
+            assert "loaded from" in result.stderr and "/skills-backup/" in result.stderr
+        else:
+            assert "OpenCode skill API returned HTTP 302" in result.stderr

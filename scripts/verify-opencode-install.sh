@@ -28,18 +28,20 @@ if [[ -z "${SKILLS_CLI_BIN:-}" ]]; then
   skills_cli+=(-y "${SKILLS_CLI:-skills@latest}")
 fi
 
-TMPHOME="$(mktemp -d)"
-trap 'rm -rf "$TMPHOME"' EXIT
-# Isolate every OpenCode/XDG location so only this install is visible.
-export HOME="$TMPHOME" XDG_CONFIG_HOME="$TMPHOME/.config" \
-  XDG_CACHE_HOME="$TMPHOME/.cache" XDG_DATA_HOME="$TMPHOME/.local/share" \
-  XDG_STATE_HOME="$TMPHOME/.local/state" npm_config_cache="$TMPHOME/.npm"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+# Keep the home outside the project's ancestor chain to test global discovery.
+export HOME="$scratch/home"
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/.cache" \
+  XDG_DATA_HOME="$HOME/.local/share" XDG_STATE_HOME="$HOME/.local/state" \
+  npm_config_cache="$HOME/.npm"
+unset CLAUDE_CONFIG_DIR XDG_CONFIG_DIRS XDG_DATA_DIRS "${!OPENCODE_@}"
 # `skills add -g -a opencode` writes to the shared ~/.agents/skills directory.
 SKILLS_DIR="$HOME/.agents/skills"
-mkdir -p "$TMPHOME/project"
-cd "$TMPHOME/project"
+mkdir -p "$HOME" "$scratch/project"
+cd "$scratch/project"
 
-echo "==> Installing asta skills for OpenCode (HOME=$TMPHOME)"
+echo "==> Installing asta skills for OpenCode (HOME=$HOME)"
 # Install this checkout so the smoke test sees changes before merge.
 "${skills_cli[@]}" add "$REPO_ROOT" --global --agent opencode --yes
 
@@ -48,24 +50,30 @@ python3 - "$REPO_ROOT" "$SKILLS_DIR" <<'PYTHON'
 import base64
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
 import time
-from http.client import IncompleteRead
+from contextlib import closing
+from http.client import HTTPConnection, HTTPException
 from pathlib import Path
-from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener
+
+HOST = "127.0.0.1"
 
 
-def wait_for_server_url(server, stdout):
+def wait_for_server_port(server, stdout):
     deadline = time.monotonic() + 20
     pending = b""
+    origin = re.compile(rf"http://{re.escape(HOST)}:([0-9]{{1,5}})/?")
     while time.monotonic() < deadline:
         chunk = stdout.read(4096)
         if not chunk:
             if server.poll() is not None:
-                sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
+                sys.exit(
+                    f"==> FAILED: OpenCode exited with status {server.returncode} "
+                    "before reporting its server URL"
+                )
             time.sleep(0.1)
             continue
         *lines, pending = (pending + chunk).split(b"\n")
@@ -76,45 +84,53 @@ def wait_for_server_url(server, stdout):
                 continue
             if isinstance(message, dict):
                 url = message.get("url")
-                if isinstance(url, str) and url:
-                    return url.rstrip("/")
-    sys.exit("==> FAILED: OpenCode did not report its server URL within 20 seconds")
+                if isinstance(url, str) and (match := origin.fullmatch(url)):
+                    port = int(match[1])
+                    if 0 < port <= 65535:
+                        return port
+    sys.exit("==> FAILED: OpenCode did not report a loopback server URL within 20 seconds")
 
 
-def load_skills(server, request, expected):
-    opener = build_opener(ProxyHandler({}))
+def load_skills(server, port, auth, expected):
     loaded = None
     last_error = ""
     # OpenCode starts listening before its skill discovery plugins finish.
     deadline = time.monotonic() + 20
     while server.poll() is None and (remaining := deadline - time.monotonic()) > 0:
         try:
-            with opener.open(request, timeout=min(5, remaining)) as response:
-                skills = json.load(response)["data"]
-                if not isinstance(skills, list):
-                    raise ValueError("expected a list of skills")
+            # Connect directly so the auth header cannot follow a redirect.
+            with closing(HTTPConnection(HOST, port, timeout=min(5, remaining))) as connection:
+                connection.request("GET", "/api/skill", headers={"Authorization": auth})
+                with connection.getresponse() as response:
+                    last_error = f"HTTP {response.status}"
+                    if 200 <= response.status < 300:
+                        skills = json.load(response)["data"]
+                        if not isinstance(skills, list):
+                            raise ValueError("expected a list of skills")
+                    elif response.status < 500:
+                        sys.exit(f"==> FAILED: OpenCode skill API returned {last_error}")
+                    else:
+                        skills = None
+            if skills is not None:
                 inventory = {skill["id"]: skill["path"] for skill in skills}
                 if not all(
                     isinstance(name, str) and isinstance(path, str) and path
                     for name, path in inventory.items()
                 ):
                     raise ValueError("expected string skill IDs and paths")
-        except HTTPError as error:
-            error.close()
-            last_error = f"HTTP {error.code}"
-            if error.code < 500:
-                sys.exit(f"==> FAILED: OpenCode skill API returned {last_error}")
-        except (URLError, TimeoutError, ConnectionError) as error:
+                loaded = inventory
+                if expected <= loaded.keys():
+                    return loaded
+        except (OSError, HTTPException) as error:
             last_error = type(error).__name__
-        except (IncompleteRead, KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError):
             last_error = "invalid skill API response"
-        else:
-            loaded = inventory
-            if expected <= loaded.keys():
-                return loaded
         time.sleep(0.25)
     if loaded is None:
-        reason = "OpenCode exited" if server.poll() is not None else "timed out"
+        reason = (
+            f"ended when OpenCode exited with status {server.returncode}"
+            if server.poll() is not None else "timed out"
+        )
         detail = f" ({last_error})" if last_error else ""
         sys.exit(f"==> FAILED: OpenCode skill API {reason}{detail}")
     return loaded
@@ -126,33 +142,22 @@ if not expected:
     sys.exit("==> FAILED: no Asta SKILL.md files found")
 
 password = secrets.token_hex()
-auth = base64.b64encode(f"opencode:{password}".encode()).decode()
-server_env = {
-    name: value
-    for name, value in os.environ.items()
-    if not name.startswith("OPENCODE_")
-    and name not in {"CLAUDE_CONFIG_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS"}
-}
-server_env["OPENCODE_PASSWORD"] = password
+auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
 # OpenCode keeps stdout open after readiness. A file lets it write without a reader.
 server_log = Path.home() / "server.stdout"
 with (
     server_log.open("wb") as output,
     server_log.open("rb") as stdout,
     subprocess.Popen(
-        ["opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
+        ["opencode", "serve", "--stdio", "--hostname", HOST, "--port", "0"],
         stdin=subprocess.PIPE,
         stdout=output,
-        env=server_env,
+        env={**os.environ, "OPENCODE_PASSWORD": password},
     ) as server,
 ):
     try:
-        url = wait_for_server_url(server, stdout)
-        request = Request(
-            f"{url}/api/skill",
-            headers={"Authorization": f"Basic {auth}"},
-        )
-        loaded = load_skills(server, request, expected)
+        port = wait_for_server_port(server, stdout)
+        loaded = load_skills(server, port, auth, expected)
     finally:
         server.terminate()
         try:
