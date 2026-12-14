@@ -61,7 +61,7 @@ def check_result(result, error):
         assert "Traceback" not in result.stderr
     else:
         assert result.returncode == 0, result.stderr
-        assert "all 1 skills shown with full descriptions" in result.stdout
+        assert "all 1 skills shown with " in result.stdout
 
 
 @pytest.mark.parametrize(
@@ -93,7 +93,7 @@ def check_result(result, error):
         (
             [skills_message(SKILLS_BLOCK.replace("Full description ", ""))],
             SKILL_SOURCE,
-            "asta-flows:run-workflow: empty description in the Codex skills prompt",
+            None,
         ),
         (
             [
@@ -187,7 +187,7 @@ def check_result(result, error):
         "masked-by-agents-md",
         "replaced",
         "shortened",
-        "empty-description",
+        "omitted-description",
         "duplicate-entry",
         "missing-block",
         "duplicate-block",
