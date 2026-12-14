@@ -15,4 +15,7 @@ npx plugins add allenai/asta-plugins                # pick the plugins you want
 
 # Any agent (skills only)
 npx skills add allenai/asta-plugins
+
+# OpenCode (skills only; verified in CI by scripts/verify-opencode-install.sh)
+npx skills add allenai/asta-plugins -g -a opencode
 ```

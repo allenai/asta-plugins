@@ -81,7 +81,7 @@ make format    # auto-fix formatting
 
 ### CI tool updates
 
-CI installs Claude Code, Codex, and `plugins` from the
+CI installs Claude Code, Codex, OpenCode, `plugins`, and `skills` from the
 [npm lockfile](ci-tools/package-lock.json) and records the installed
 versions in the run summary. Dependabot checks for releases every day, including
 weekends, and opens a separate PR for each update. The schedule skips the

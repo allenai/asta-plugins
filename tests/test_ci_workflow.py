@@ -241,7 +241,13 @@ def test_cli_tools_are_locked_to_exact_versions():
     manifest = json.loads((CI_TOOLS / "package.json").read_text())
     lock = json.loads((CI_TOOLS / "package-lock.json").read_text())
     deps = manifest["dependencies"]
-    assert set(deps) == {"@anthropic-ai/claude-code", "@openai/codex", "plugins"}
+    assert set(deps) == {
+        "@anthropic-ai/claude-code",
+        "@openai/codex",
+        "opencode-ai",
+        "plugins",
+        "skills",
+    }
     for name, version in deps.items():
         assert re.fullmatch(r"\d+\.\d+\.\d+", version), f"{name} must be pinned"
         assert lock["packages"][f"node_modules/{name}"]["version"] == version
@@ -549,3 +555,12 @@ def test_freshness_checks_codex_even_when_claude_metadata_is_unavailable(
         "--title",
         "CLI update stuck: openai/codex",
     ]
+
+
+def test_plugin_install_verifies_opencode_with_locked_skills_cli():
+    job = JOBS["plugin-install"]
+    assert job["env"]["SKILLS_CLI_BIN"] == (
+        "${{ github.workspace }}/ci-tools/node_modules/.bin/skills"
+    )
+    runs = [step.get("run", "") for step in job["steps"]]
+    assert "bash scripts/verify-opencode-install.sh" in runs

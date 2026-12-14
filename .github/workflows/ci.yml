@@ -161,14 +161,16 @@ jobs:
         run: make docker-test-skills
 
   plugin-install:
-    # Verify `npx plugins add` installs the plugins into Claude Code and Codex.
-    # No API auth required. Also verify both model-visible skill lists.
+    # Verify `npx plugins add` installs the plugins into Claude Code and Codex,
+    # and `npx skills add` installs the skills into OpenCode. No API auth
+    # required. Also verify each agent's model-visible skill list.
     runs-on: ${{ inputs.build-runner || 'ubuntu-latest' }}
     permissions:
       contents: read
     env:
       DISABLE_AUTOUPDATER: "1"
       PLUGINS_CLI_BIN: ${{ github.workspace }}/ci-tools/node_modules/.bin/plugins
+      SKILLS_CLI_BIN: ${{ github.workspace }}/ci-tools/node_modules/.bin/skills
     steps:
       - uses: actions/checkout@v4
         with:
@@ -189,3 +191,6 @@ jobs:
 
       - name: Verify install into Codex
         run: bash scripts/verify-plugin-install.sh codex
+
+      - name: Verify install into OpenCode
+        run: bash scripts/verify-opencode-install.sh
