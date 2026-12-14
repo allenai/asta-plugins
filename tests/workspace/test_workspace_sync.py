@@ -1007,7 +1007,7 @@ def test_full_and_managed_makefiles_share_their_build_recipes() -> None:
 
 
 @pytest.mark.parametrize(
-    "scenario", ["same repo", "fork", "no PR", "detached", "invalid remote"]
+    "scenario", ["same repo", "fork", "no PR", "detached", "invalid remote", "main"]
 )
 def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario: str):
     for command in ("make", "jq"):
@@ -1016,7 +1016,7 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
 
     repo = tmp_path / "workspace"
     repo.mkdir()
-    branch = "topic/quarto+tex&refs#1"
+    branch = "main" if scenario == "main" else "topic/quarto+tex&refs#1"
     commands = [
         ["init", "-q", "-b", branch],
         [
@@ -1058,6 +1058,7 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
     review_url = "https://github.com/base/workspace/pull/7"
     preview_url = "https://base.github.io/workspace/pr-preview/pr-7/"
     data = {
+        "repo": {"owner": {"login": "base"}, "name": "workspace"},
         "pulls": [] if scenario == "no PR" else [{"number": 7, "html_url": review_url}],
         "comments-1": [
             {
@@ -1068,12 +1069,13 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
         "comments-2": [
             {
                 "user": {"login": "github-actions[bot]"},
-                "body": f"Deployment details\n📄 Preview: {preview_url}\n🔎 What changed: {preview_url}what-changed.html",
+                "body": f"Deployment details\r\n📄 Preview: {preview_url}\r\n🔎 What changed: {preview_url}what-changed.html",
             },
             {
                 "user": {"login": "someone"},
                 "body": "📄 Preview: https://example.org/",
             },
+            {"user": {"login": "github-actions[bot]"}, "body": None},
         ],
     }
     for name, payload in data.items():
@@ -1085,6 +1087,9 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
         "set -eu\n"
         '[ "$1" = api ]\n'
         'case "$2" in\n'
+        "  'repos/{owner}/{repo}')\n"
+        '    [ "$3" = "--jq" ]\n'
+        '    jq -r "$4" "$FIXTURES/repo.json";;\n'
         "  'repos/{owner}/{repo}/pulls')\n"
         '    [ "$3 $4 $5 $6 $7" = "-X GET -f state=open -f" ]\n'
         f'    [ "$8" = {shlex.quote(f"head={head}")} ]\n'
@@ -1105,7 +1110,6 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
         ["make", "-f", str(rules), "deployed-url"],
         cwd=repo,
         env={"PATH": f"{tmp_path}:{os.environ['PATH']}", "FIXTURES": str(tmp_path)},
-        text=True,
         capture_output=True,
     )
     errors = {
@@ -1115,14 +1119,16 @@ def test_deployed_url_uses_rest_with_the_pushed_branch(tmp_path: Path, scenario:
     }
     if scenario in errors:
         assert result.returncode != 0
-        assert errors[scenario] in result.stderr
-        assert result.stdout == ""
+        assert errors[scenario] in result.stderr.decode()
+        assert result.stdout == b""
+    elif scenario == "main":
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == b"https://base.github.io/workspace/\n"
     else:
         assert result.returncode == 0, result.stderr
-        assert result.stdout.splitlines() == [
-            f"PR: {review_url}",
-            f"📄 Preview: {preview_url}",
-        ]
+        assert (
+            result.stdout.decode() == f"PR: {review_url}\n📄 Preview: {preview_url}\n"
+        )
 
 
 def test_shared_workflow_installs_cli_from_its_own_commit_for_all_projects() -> None:

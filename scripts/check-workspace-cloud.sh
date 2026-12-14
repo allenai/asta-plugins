@@ -72,6 +72,8 @@ if [[ "$1" == claude ]]; then
   broken_quarto="$scratch/home/.local/share/asta-workspace/quarto-$quarto_version/bin"
   mkdir -p "$broken_quarto"
   touch "$broken_quarto/quarto"
+else
+  sed -i "/workspace-quarto-site\\.yml@$source_ref\$/a\\    with:\\n      # Use the shared Quarto default." .github/workflows/docs.yml
 fi
 claude_skill="$scratch/home/.claude/skills/workspace"
 mkdir -p "$claude_skill"
@@ -94,7 +96,15 @@ clean_shell=("${clean_env[@]}" bash --noprofile --norc -eu)
 
 # Codex runs setup before the agent phase; Claude runs it from a SessionStart hook.
 if [[ "$1" == codex ]]; then
-  "${clean_shell[@]}" scripts/cloud-setup.sh
+  # Two sessions can initialize the same home at the same time.
+  "${clean_shell[@]}" scripts/cloud-setup.sh &
+  first_setup=$!
+  "${clean_shell[@]}" scripts/cloud-setup.sh &
+  second_setup=$!
+  setup_status=0
+  wait "$first_setup" || setup_status=$?
+  wait "$second_setup" || setup_status=$?
+  test "$setup_status" -eq 0
 else
   hook=$(python3 - <<'PY'
 import json

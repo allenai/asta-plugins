@@ -194,7 +194,7 @@ deployed-url:
 		[ -n "$$pr" ] || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
 		echo "PR: $${pr#* }"; \
 		previews=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate \
-			--jq '.[] | select(.user.login == "github-actions[bot]") | .body | split("\n")[] | select(startswith("📄 Preview: "))'); \
+			--jq '.[] | select(.user.login == "github-actions[bot]") | (.body // "") | split("\n")[] | rtrimstr("\r") | select(startswith("📄 Preview: "))'); \
 		preview=$$(printf '%s\n' "$$previews" | tail -1); \
 		[ -n "$$preview" ] && echo "$$preview" || echo "(Preview URL not posted yet — CI may still be running.)"; \
 	fi

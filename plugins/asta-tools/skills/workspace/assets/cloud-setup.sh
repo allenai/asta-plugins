@@ -67,8 +67,21 @@ bin_dir="$tool_dir/bin"
 mkdir -p "$bin_dir"
 export PATH="$bin_dir:$PATH"
 
+# Concurrent sessions can share these tool and skill directories.
+exec 9>"$tool_dir/setup.lock"
+flock 9
+
+install_binary() (
+  staging=$(mktemp -d "$bin_dir/.install.XXXXXXXX")
+  trap 'rm -rf -- "$staging"' EXIT
+  trap 'exit 1' HUP INT TERM
+  install -m 0755 "$1" "$staging/$2"
+  mv -fT -- "$staging/$2" "$bin_dir/$2"
+)
+
 download_dir=$(mktemp -d)
 trap 'rm -rf -- "$download_dir"' EXIT
+trap 'exit 1' HUP INT TERM
 
 if ! command -v uv >/dev/null 2>&1; then
   uv_asset="uv-$uv_arch-unknown-linux-gnu"
@@ -76,7 +89,7 @@ if ! command -v uv >/dev/null 2>&1; then
   download "https://github.com/astral-sh/uv/releases/download/$uv_version/$uv_asset.tar.gz" "$uv_archive"
   verify_sha256 "$uv_archive" "$uv_sha"
   tar -xf "$uv_archive" -C "$download_dir" "$uv_asset/uv"
-  install -m 0755 "$download_dir/$uv_asset/uv" "$bin_dir/uv"
+  install_binary "$download_dir/$uv_asset/uv" uv
 fi
 
 if [[ ! "$ref" =~ ^[[:xdigit:]]{40}$ ]]; then
@@ -91,17 +104,15 @@ UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
 # so repositories don't vendor a copy that drifts from the workflow pin.
 skill_src="$download_dir/workspace-skill"
 mkdir -p "$skill_src"
-tar -xzf "$archive" -C "$skill_src" --strip-components=5 --wildcards '*/plugins/asta-tools/skills/workspace/*'
-if [[ ! -s "$skill_src/SKILL.md" ]]; then
-  echo "asta-plugins@$ref has no workspace skill." >&2
+if ! tar -xzf "$archive" -C "$skill_src" --strip-components=5 --wildcards '*/plugins/asta-tools/skills/workspace/*' ||
+   [[ ! -s "$skill_src/SKILL.md" ]]; then
+  echo "Could not extract the workspace skill from asta-plugins@$ref." >&2
   exit 1
 fi
 install_skill() (
   skills_dir=$1
   destination="$skills_dir/workspace"
   mkdir -p "$skills_dir"
-  exec 9>"$skills_dir/.asta-workspace.lock"
-  flock 9
   if [[ -e "$destination" || -L "$destination" ]]; then
     if [[ -L "$destination" || ! -f "$destination/.asta-cloud-managed" ]]; then
       echo "Keeping existing workspace skill at $destination." >&2
@@ -139,7 +150,10 @@ source = f"allenai/asta-plugins/.github/workflows/workspace-quarto-site.yml@{ref
 try:
     jobs = yaml.load(Path(workflow).read_text(), Loader=yaml.BaseLoader)["jobs"]
     (job,) = (job for job in jobs.values() if job.get("uses") == source)
-    print(job.get("with", {}).get("quarto-version", ""))
+    inputs = job.get("with", {})
+    if inputs == "":
+        inputs = {}
+    print(inputs.get("quarto-version", ""))
 except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError):
     sys.exit(f"Expected one workspace workflow job with valid inputs in {workflow}.")
 PY
@@ -174,7 +188,7 @@ if ! command -v gh >/dev/null 2>&1; then
   download "https://github.com/cli/cli/releases/download/v$gh_version/$gh_asset.tar.gz" "$gh_archive"
   verify_sha256 "$gh_archive" "$gh_sha"
   tar -xf "$gh_archive" -C "$download_dir" "$gh_asset/bin/gh"
-  install -m 0755 "$download_dir/$gh_asset/bin/gh" "$bin_dir/gh"
+  install_binary "$download_dir/$gh_asset/bin/gh" gh
 fi
 
 quarto_matches() {
@@ -185,11 +199,10 @@ quarto_matches() {
 if ! quarto_matches quarto; then
   quarto_dir="$tool_dir/quarto-$QUARTO_VERSION"
   (
-    # Serialize repair and publication so concurrent setups reuse a valid install.
-    flock 9
     if ! quarto_matches "$quarto_dir/bin/quarto"; then
       staging_dir=$(mktemp -d "$tool_dir/quarto.XXXXXXXX")
       trap 'rm -rf -- "$staging_dir"' EXIT
+      trap 'exit 1' HUP INT TERM
       release_url="https://github.com/quarto-dev/quarto-cli/releases/download/v$QUARTO_VERSION"
       asset="quarto-$QUARTO_VERSION-linux-$arch.tar.gz"
       tarball="$download_dir/$asset"
@@ -214,7 +227,7 @@ if ! quarto_matches quarto; then
       exit 1
     fi
     ln -sfnT "$quarto_dir/bin/quarto" "$bin_dir/quarto"
-  ) 9>"$tool_dir/quarto-$QUARTO_VERSION.lock"
+  )
 fi
 
 asta --version

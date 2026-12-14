@@ -62,7 +62,7 @@ commands:
 
 - On the first save, keep the pin current (above), then run `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill` and `make deployed-url`. Report the URL.
 - On subsequent saves, run `git push` and `make deployed-url`.
-- After explicit merge approval, run `gh pr merge` and `make deployed-url`.
+- After explicit merge approval, run `gh pr merge`. Once GitHub confirms the merge, switch to `main` and run `make deployed-url` for the published site.
 
 Don't merge a PR without explicit user approval.
 
