@@ -2,8 +2,8 @@
 set -euo pipefail
 
 case "${1:-}" in
-  claude) instructions=CLAUDE.md; skills_dir=.claude/skills ;;
-  codex) instructions=AGENTS.md; skills_dir=.agents/skills ;;
+  claude) instructions=(CLAUDE.md AGENTS.md) ;;
+  codex) instructions=(AGENTS.md) ;;
   *) echo "Usage: $0 {claude|codex}" >&2; exit 2 ;;
 esac
 
@@ -53,9 +53,8 @@ PY
 
 cd "$scratch/workspace"
 git init -q
-mkdir -p .github/workflows scripts "$skills_dir"
-cp -R "$skill" "$skills_dir/workspace"
-cp "$assets/$instructions" .
+mkdir -p .github/workflows scripts
+for file in "${instructions[@]}"; do cp "$assets/$file" .; done
 cp "$assets/cloud-setup.sh" scripts/
 sed -E "s|(workspace-quarto-site\.yml@)[A-Za-z0-9._/-]+|\\1$source_ref|" \
   "$assets/docs.yml" > .github/workflows/docs.yml
@@ -75,7 +74,7 @@ cp "$assets/Makefile.managed" Makefile
 cp "$assets/gitignore" .gitignore
 printf 'project:\n  type: website\n' > _quarto.yml
 printf '%s\n' '---' 'title: Cloud workspace smoke test' '---' > index.qmd
-git add .github .gitignore scripts "$skills_dir" "$instructions" Makefile _quarto.yml index.qmd
+git add .github .gitignore scripts "${instructions[@]}" Makefile _quarto.yml index.qmd
 
 # Use a fresh home and shell with no Asta or GitHub credentials.
 clean_shell=(
@@ -84,7 +83,7 @@ clean_shell=(
   bash --noprofile --norc -eu
 )
 
-# Codex runs setup before the agent phase. Claude runs it in the agent session.
+# Codex runs setup before the agent phase; Claude runs it from a SessionStart hook.
 if [[ "$1" == codex ]]; then
   "${clean_shell[@]}" scripts/cloud-setup.sh
 fi
@@ -106,6 +105,10 @@ if [[ "$1" == claude ]]; then
 fi
 AGENT_SHELL
 
+# Setup installs the skill from the pinned archive; the repo carries no copy.
+for skills_dir in .claude/skills .agents/skills; do
+  cmp "$skill/SKILL.md" "$scratch/home/$skills_dir/workspace/SKILL.md"
+done
 test -s .asta/cache/workspace.mk
 shopt -s nullglob
 cached_archives=(.asta/cache/archives/*)

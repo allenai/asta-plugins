@@ -207,14 +207,16 @@ dev:
 
 # Print the deployed URL the user can visit.
 # On main: the GitHub Pages root. On a feature branch: the PR's preview URL.
+# REST only, so it also works through Claude Code's cloud GitHub proxy.
 deployed-url:
 	@branch=$$(git rev-parse --abbrev-ref HEAD); \
 	if [ "$$branch" = "main" ]; then \
-		gh repo view --json owner,name -q '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
+		gh api 'repos/{owner}/{repo}' --jq '"https://" + .owner.login + ".github.io/" + .name + "/"'; \
 	else \
-		pr=$$(gh pr view --json url -q .url 2>/dev/null) || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
-		echo "PR: $$pr"; \
-		preview=$$(gh pr view --json comments -q '.comments[] | select(.body | test("Preview:")) | .body' 2>/dev/null | tail -1); \
+		pr=$$(gh api "repos/{owner}/{repo}/pulls?state=open&head={owner}:$$branch" --jq '.[0] | select(.) | "\(.number) \(.html_url)"' 2>/dev/null); \
+		[ -n "$$pr" ] || { echo "No PR for $$branch yet — push the branch and open a PR first." >&2; exit 1; }; \
+		echo "PR: $${pr#* }"; \
+		preview=$$(gh api "repos/{owner}/{repo}/issues/$${pr%% *}/comments" --paginate --jq '.[] | select(.body | test("Preview:")) | .body' 2>/dev/null | tail -1); \
 		[ -n "$$preview" ] && echo "$$preview" || echo "(Preview URL not posted yet — CI may still be running.)"; \
 	fi
 

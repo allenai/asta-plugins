@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The workspace skill includes repository setup for Claude Code on the web
-  and Codex Cloud. The setup script installs the workspace's pinned Asta CLI
+  and Codex Cloud. The setup script installs the workspace's pinned Asta CLI and skill
   and uses its CI Quarto pin when configured.
 
 - The autodiscovery skill's local workflow gives a pip install for machines

@@ -84,6 +84,21 @@ download "https://github.com/allenai/asta-plugins/archive/$ref.tar.gz" "$archive
 UV_TOOL_DIR="$tool_dir/tools" UV_TOOL_BIN_DIR="$bin_dir" \
   UV_PYTHON_INSTALL_DIR="$tool_dir/python" uv tool install --force "$archive"
 
+# Install the workspace skill from the same pinned archive as user-level skills,
+# so repositories don't vendor a copy that drifts from the workflow pin.
+skill_src="$download_dir/workspace-skill"
+mkdir -p "$skill_src"
+tar -xzf "$archive" -C "$skill_src" --strip-components=5 --wildcards '*/plugins/asta-tools/skills/workspace/*'
+if [[ ! -s "$skill_src/SKILL.md" ]]; then
+  echo "asta-plugins@$ref has no workspace skill." >&2
+  exit 1
+fi
+for skills_dir in "$HOME/.claude/skills" "$HOME/.agents/skills"; do
+  mkdir -p "$skills_dir"
+  rm -rf -- "$skills_dir/workspace"
+  cp -R "$skill_src" "$skills_dir/workspace"
+done
+
 # Use the installed CLI's YAML dependency so only the workspace job selects Quarto.
 workflow_quarto=$("$tool_dir/tools/asta/bin/python" - "$workflow" "$ref" <<'PY'
 import sys

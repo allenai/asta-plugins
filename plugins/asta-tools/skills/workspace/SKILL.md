@@ -17,7 +17,7 @@ Manage the writing/docs side of a research project: scaffold infrastructure as n
 Give the user a web URL for the rendered work. Two URL sources, pick based on your context:
 
 - **Local agent** (host, local dev container, or Codespace — the user can reach your port): run `make preview` in the background. Pass the URL Quarto prints (localhost on host/dev container; Codespaces-forwarded URL in a Codespace).
-- **Headless agent** (no user-reachable port): push the branch (see **Save**), then use `make deployed-url` to fetch the GitHub Pages URL. [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex) can also read it in the PR deployment comment.
+- **Headless agent** (no user-reachable port): push the branch (see **Save**), then use `make deployed-url` to fetch the GitHub Pages URL, or read it from the PR's deployment comment.
 
 
 Run `asta workspace what-changed [ref]` and share the page.
@@ -57,8 +57,8 @@ created on GitHub has its own history. Fetch and merge it into an existing local
 workspace, preserving the workspace's files and commits. Never force-push past it.
 
 In Claude Code on the web or Codex Cloud, follow [Cloud coding agents](#cloud-coding-agents-claude-code-on-the-web-codex)
-for PR creation and preview links. For a headless session with authenticated
-`gh` and GraphQL access, use these commands:
+for PR creation. For a headless session with authenticated `gh`, use these
+commands:
 
 - On the first save, keep the pin current (above), then run `git push -u origin HEAD:<feature-branch>`, `gh pr create --fill` and `make deployed-url`. Report the URL.
 - On subsequent saves, run `git push` and `make deployed-url`.
@@ -215,23 +215,21 @@ the agent checkout before running `make check`.
 export PATH="$HOME/.local/share/asta-workspace/bin:$PATH"
 ```
 
-Copy the contents of `plugins/asta-tools/skills/workspace/` from an
-`asta-plugins` checkout at the workflow ref to the agent's `workspace/` skill
-directory below and commit the files. Refresh the copy when you change the
-workflow pin. To use one copy for both agents, commit it at
-`.agents/skills/workspace/` and symlink `.claude/skills/workspace` to
-`../../.agents/skills/workspace`.
+Setup also installs this skill from the same pinned archive into
+`~/.claude/skills/workspace/` and `~/.agents/skills/workspace/`, so the
+workspace repo doesn't commit a copy and the skill follows the workflow pin.
+Commit `assets/AGENTS.md` as `AGENTS.md` (merge it into an existing one) and
+`assets/CLAUDE.md`, which imports it, as `CLAUDE.md`.
 
-- **Claude Code on the web.** Commit the [project skill](https://code.claude.com/docs/en/skills#choose-where-skills-load)
-  at `.claude/skills/workspace/` and merge `assets/CLAUDE.md` into `CLAUDE.md`.
-  Connect GitHub to the workspace. Start the session with the workspace as its
-  working repository and attach the public `allenai/asta-plugins` repository
-  so the [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy)
-  allows the pinned source archive. The `CLAUDE.md` template tells the agent
-  to run `bash scripts/cloud-setup.sh` from the workspace checkout.
-- **Codex Cloud.** Commit the [project skill](https://learn.chatgpt.com/docs/build-skills#where-codex-loads-local-skills)
-  at `.agents/skills/workspace/` and merge `assets/AGENTS.md` into `AGENTS.md`.
-  Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
+- **Claude Code on the web.** Commit `assets/claude-settings.json` as
+  `.claude/settings.json` (merge its `hooks` into an existing file). Its
+  [SessionStart hook](https://code.claude.com/docs/en/hooks#sessionstart) runs
+  setup before a cloud session starts and does nothing locally. Connect GitHub
+  to the workspace. Start the session with the workspace as its working
+  repository and attach the public `allenai/asta-plugins` repository so the
+  [GitHub proxy](https://code.claude.com/docs/en/cloud-environments#github-proxy)
+  allows the pinned source archive.
+- **Codex Cloud.** Connect GitHub to the workspace. Set the [cloud environment Install script](https://learn.chatgpt.com/docs/environments/cloud-environments#customize-installation-and-startup)
   to `bash scripts/cloud-setup.sh`, test the setup and publish it. Use the same
   command as the [manual setup script for Codex Cloud (Legacy)](https://learn.chatgpt.com/docs/environments/cloud-environment#manual-setup).
   If the workflow pin changes on the task branch, rerun setup from that checkout.
@@ -241,30 +239,22 @@ workflow pin. To use one copy for both agents, commit it at
   Setup and `make check` both fetch the pinned `asta-plugins` source archive.
 
 Run `make check` and use the product's GitHub integration to open the PR once
-the user has authorized the push. Read the **Preview** link from the PR's
-[workspace deploy comment](https://github.com/allenai/asta-plugins/blob/main/.github/workflows/workspace-quarto-site.yml)
-once CI publishes it. In an Anthropic-hosted Claude Code session with the
-[built-in GitHub proxy](https://code.claude.com/docs/en/cloud-environments#work-with-github-issues-and-pull-requests),
-`gh api` uses the session's injected credentials to read comments via REST.
-Use the workspace owner, repository name and PR number in this command.
-
-```bash
-gh api "repos/OWNER/REPO/issues/PR/comments" --paginate \
-  --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("📄 Preview:"))) | .body'
-```
-
-`make deployed-url` also works where `gh` is authenticated and has GraphQL
-access. Codex Cloud (Legacy) removes setup secrets before the agent phase,
-so a `GH_TOKEN` stored as a setup secret is unavailable to preview commands.
+the user has authorized the push. `make deployed-url` reads the **Preview**
+link from the PR's [workspace deploy comment](https://github.com/allenai/asta-plugins/blob/main/.github/workflows/workspace-quarto-site.yml)
+through the REST API, so it works wherever `gh api` is authenticated, including
+an Anthropic-hosted Claude Code session's [built-in GitHub proxy](https://code.claude.com/docs/en/cloud-environments#work-with-github-issues-and-pull-requests).
+Otherwise read the link from the PR. Codex Cloud (Legacy) removes setup secrets
+before the agent phase, so a `GH_TOKEN` stored as a setup secret is unavailable
+to preview commands.
 
 #### Hosted smoke test
 
 Use a disposable workspace with Pages previews already enabled. Start a fresh
 session on each service with the setup above and leave `ASTA_TOKEN` and
-`GH_TOKEN` unconfigured. Ask the agent to use the checked-in `workspace` skill,
+`GH_TOKEN` unconfigured. Ask the agent to use the `workspace` skill,
 make a small visible edit to a Quarto page, and run `make check` in a fresh
-shell. Verify that Claude runs setup from its session and that the Codex
-environment's install step provisions the CLI before the agent starts.
+shell. Verify that Claude's SessionStart hook and the Codex environment's install
+step provision the CLI and skill before the agent starts.
 
 With permission to push, have each agent open its own PR through the service's
 GitHub integration and return the Pages URL from the deployment comment.
