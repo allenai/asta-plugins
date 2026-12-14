@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Install Asta skills in OpenCode v2 with `npx skills add`. CI verifies that
+  OpenCode discovers every installed skill.
+
 - The autodiscovery skill's local workflow gives a pip install for machines
   without uv, says where a local run's results are, and corrects its
   `--dedupe` note.
