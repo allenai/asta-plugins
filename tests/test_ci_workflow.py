@@ -589,7 +589,9 @@ def test_freshness_checks_for_opencode_and_skills_updates(tmp_path):
     ]
 
 
-@pytest.mark.parametrize("result_kind", ["success", "outside-install", "redirect"])
+@pytest.mark.parametrize(
+    "result_kind", ["success", "outside-install", "duplicate-id", "redirect"]
+)
 def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
     installer = tmp_path / "skills"
     installer.write_text(
@@ -630,6 +632,12 @@ def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
                 {"id": name, "path": str(skill_dir / name / "SKILL.md")}
                 for name in json.loads(os.environ["ASTA_TEST_SKILL_NAMES"])
             ]}
+            if result_kind == "duplicate-id":
+                name = inventory["data"][0]["id"]
+                inventory["data"].insert(0, {
+                    "id": name,
+                    "path": str(skill_dir.with_name("skills-backup") / name / "SKILL.md"),
+                })
             bodies = iter([None, b"{", b'{"data":[{}]}', json.dumps(inventory).encode()])
 
             class SkillsHandler(BaseHTTPRequestHandler):
@@ -687,5 +695,7 @@ def test_opencode_verifier_uses_isolated_global_install(tmp_path, result_kind):
         assert result.returncode == 1, result.stdout + result.stderr
         if result_kind == "outside-install":
             assert "loaded from" in result.stderr and "/skills-backup/" in result.stderr
+        elif result_kind == "duplicate-id":
+            assert "duplicate skill ID" in result.stderr
         else:
             assert "OpenCode skill API returned HTTP 302" in result.stderr

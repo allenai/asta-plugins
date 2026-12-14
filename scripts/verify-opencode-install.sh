@@ -112,12 +112,14 @@ def load_skills(server, port, auth, expected):
                     else:
                         skills = None
             if skills is not None:
-                inventory = {skill["id"]: skill["path"] for skill in skills}
-                if not all(
-                    isinstance(name, str) and isinstance(path, str) and path
-                    for name, path in inventory.items()
-                ):
-                    raise ValueError("expected string skill IDs and paths")
+                inventory = {}
+                for skill in skills:
+                    name, path = skill["id"], skill["path"]
+                    if not isinstance(name, str) or not isinstance(path, str) or not path:
+                        raise ValueError("expected string skill IDs and paths")
+                    if name in inventory:
+                        sys.exit("==> FAILED: OpenCode skill API returned a duplicate skill ID")
+                    inventory[name] = path
                 loaded = inventory
                 if expected <= loaded.keys():
                     return loaded
@@ -137,9 +139,12 @@ def load_skills(server, port, auth, expected):
 
 
 repo, skills_dir = (Path(arg).resolve() for arg in sys.argv[1:])
-expected = {p.parent.name for p in repo.glob("plugins/*/skills/*/SKILL.md")}
+skill_files = list(repo.glob("plugins/*/skills/*/SKILL.md"))
+expected = {p.parent.name for p in skill_files}
 if not expected:
     sys.exit("==> FAILED: no Asta SKILL.md files found")
+if len(expected) != len(skill_files):
+    sys.exit("==> FAILED: duplicate Asta skill names across plugins")
 
 password = secrets.token_hex()
 auth = "Basic " + base64.b64encode(f"opencode:{password}".encode()).decode()
