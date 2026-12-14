@@ -4,7 +4,7 @@
 #
 # No API auth is required to check installed files or capture the skills prompt.
 #
-# Verify complete model-visible descriptions for asta-tools, asta-assistant,
+# Verify model-visible skills (full descriptions; Codex: name + path) for asta-tools, asta-assistant,
 # and asta-dev together. This test includes asta-dev even though it is optional
 # for users (needs uv and Python 3).
 #
