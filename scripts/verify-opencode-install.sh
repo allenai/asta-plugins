@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Verify `npx skills add` installs every asta skill for OpenCode and that
-# OpenCode itself loads them (`opencode debug skill`). No API auth required.
+# Verify `npx skills add` installs every Asta skill and OpenCode v2 loads them.
+# The smoke test uses a local server and needs no model-provider credentials.
 #
 # Usage: scripts/verify-opencode-install.sh
 #
@@ -26,27 +26,66 @@ trap 'rm -rf "$TMPHOME"' EXIT
 export HOME="$TMPHOME" XDG_CONFIG_HOME="$TMPHOME/.config" \
   XDG_CACHE_HOME="$TMPHOME/.cache" XDG_DATA_HOME="$TMPHOME/.local/share" \
   XDG_STATE_HOME="$TMPHOME/.local/state" npm_config_cache="$TMPHOME/.npm"
-# `skills add -g -a opencode` writes to the shared ~/.agents/skills dir, which
-# OpenCode reads; it does not use ~/.config/opencode/skills.
+# `skills add -g -a opencode` writes to the shared ~/.agents/skills directory.
 SKILLS_DIR="$HOME/.agents/skills"
-mkdir -p "$XDG_CONFIG_HOME/opencode" "$TMPHOME/project"
+mkdir -p "$TMPHOME/project"
+cd "$TMPHOME/project"
 
 echo "==> Installing asta skills for OpenCode (HOME=$TMPHOME)"
-(cd "$TMPHOME/project" && "${skills_cli[@]}" add "$REPO_ROOT" --global --agent opencode --yes)
+"${skills_cli[@]}" add "$REPO_ROOT" --global --agent opencode --yes
 
 echo "==> Verifying the skills OpenCode loads"
-(cd "$TMPHOME/project" && opencode debug skill) >"$TMPHOME/skills.json"
-python3 - "$REPO_ROOT" "$SKILLS_DIR" "$TMPHOME/skills.json" <<'PYTHON'
+python3 - "$REPO_ROOT" "$SKILLS_DIR" <<'PYTHON'
+import base64
 import json
 import os
+import secrets
+import select
+import subprocess
 import sys
+import time
 from pathlib import Path
+from urllib.request import ProxyHandler, Request, build_opener
 
-repo, skills_dir, listing = map(Path, sys.argv[1:4])
+repo, skills_dir = (Path(arg).resolve() for arg in sys.argv[1:])
 expected = {p.parent.name for p in repo.glob("plugins/*/skills/*/SKILL.md")}
-loaded = {}
-for skill in json.loads(listing.read_text(encoding="utf-8")):
-    loaded[skill["name"]] = skill.get("location", "")
+if not expected:
+    sys.exit("==> FAILED: no Asta SKILL.md files found")
+
+password = secrets.token_hex()
+auth = base64.b64encode(f"opencode:{password}".encode()).decode()
+opener = build_opener(ProxyHandler({}))
+with subprocess.Popen(
+    ["opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
+    stdin=subprocess.PIPE,
+    stdout=subprocess.PIPE,
+    text=True,
+    env={**os.environ, "OPENCODE_PASSWORD": password},
+) as server:
+    try:
+        if not select.select([server.stdout], [], [], 20)[0]:
+            sys.exit("==> FAILED: OpenCode did not start within 20 seconds")
+        ready = server.stdout.readline()
+        if not ready:
+            sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
+        request = Request(
+            f"{json.loads(ready)['url']}/api/skill",
+            headers={"Authorization": f"Basic {auth}"},
+        )
+        # OpenCode starts listening before its skill discovery plugins finish.
+        deadline = time.monotonic() + 20
+        while True:
+            with opener.open(request, timeout=5) as response:
+                loaded = {skill["id"]: skill["path"] for skill in json.load(response)["data"]}
+            if expected <= loaded.keys() or time.monotonic() >= deadline:
+                break
+            time.sleep(0.25)
+    finally:
+        server.terminate()
+        try:
+            server.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            server.kill()
 
 fail = False
 for name in sorted(expected):
@@ -54,7 +93,7 @@ for name in sorted(expected):
     if location is None:
         print(f"  ✗ {name}: not loaded by OpenCode", file=sys.stderr)
         fail = True
-    elif not os.path.realpath(location).startswith(os.path.realpath(skills_dir)):
+    elif not Path(location).resolve().is_relative_to(skills_dir):
         print(f"  ✗ {name}: loaded from {location}, not {skills_dir}", file=sys.stderr)
         fail = True
 if fail:

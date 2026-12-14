@@ -244,7 +244,7 @@ def test_cli_tools_are_locked_to_exact_versions():
     assert set(deps) == {
         "@anthropic-ai/claude-code",
         "@openai/codex",
-        "opencode-ai",
+        "@opencode/cli",
         "plugins",
         "skills",
     }
