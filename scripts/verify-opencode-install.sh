@@ -40,6 +40,7 @@ mkdir -p "$TMPHOME/project"
 cd "$TMPHOME/project"
 
 echo "==> Installing asta skills for OpenCode (HOME=$TMPHOME)"
+# Install this checkout so the smoke test sees changes before merge.
 "${skills_cli[@]}" add "$REPO_ROOT" --global --agent opencode --yes
 
 echo "==> Verifying the skills OpenCode loads"
@@ -48,25 +49,25 @@ import base64
 import json
 import os
 import secrets
-import select
 import subprocess
 import sys
 import time
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
 
 
-def wait_for_server_url(stdout):
+def wait_for_server_url(server, stdout):
     deadline = time.monotonic() + 20
     pending = b""
-    while (remaining := deadline - time.monotonic()) > 0:
-        if not select.select([stdout], [], [], remaining)[0]:
-            break
-        chunk = os.read(stdout.fileno(), 4096)
+    while time.monotonic() < deadline:
+        chunk = stdout.read(4096)
         if not chunk:
-            sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
-        # A readable pipe can contain only part of a line.
+            if server.poll() is not None:
+                sys.exit("==> FAILED: OpenCode exited before reporting its server URL")
+            time.sleep(0.1)
+            continue
         *lines, pending = (pending + chunk).split(b"\n")
         for line in lines:
             try:
@@ -89,7 +90,15 @@ def load_skills(server, request, expected):
     while server.poll() is None and (remaining := deadline - time.monotonic()) > 0:
         try:
             with opener.open(request, timeout=min(5, remaining)) as response:
-                loaded = {skill["id"]: skill["path"] for skill in json.load(response)["data"]}
+                skills = json.load(response)["data"]
+                if not isinstance(skills, list):
+                    raise ValueError("expected a list of skills")
+                inventory = {skill["id"]: skill["path"] for skill in skills}
+                if not all(
+                    isinstance(name, str) and isinstance(path, str) and path
+                    for name, path in inventory.items()
+                ):
+                    raise ValueError("expected string skill IDs and paths")
         except HTTPError as error:
             error.close()
             last_error = f"HTTP {error.code}"
@@ -97,7 +106,10 @@ def load_skills(server, request, expected):
                 sys.exit(f"==> FAILED: OpenCode skill API returned {last_error}")
         except (URLError, TimeoutError, ConnectionError) as error:
             last_error = type(error).__name__
+        except (IncompleteRead, KeyError, TypeError, ValueError):
+            last_error = "invalid skill API response"
         else:
+            loaded = inventory
             if expected <= loaded.keys():
                 return loaded
         time.sleep(0.25)
@@ -122,14 +134,20 @@ server_env = {
     and name not in {"CLAUDE_CONFIG_DIR", "XDG_CONFIG_DIRS", "XDG_DATA_DIRS"}
 }
 server_env["OPENCODE_PASSWORD"] = password
-with subprocess.Popen(
-    ["opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
-    stdin=subprocess.PIPE,
-    stdout=subprocess.PIPE,
-    env=server_env,
-) as server:
+# OpenCode keeps stdout open after readiness. A file lets it write without a reader.
+server_log = Path.home() / "server.stdout"
+with (
+    server_log.open("wb") as output,
+    server_log.open("rb") as stdout,
+    subprocess.Popen(
+        ["opencode", "serve", "--stdio", "--hostname", "127.0.0.1", "--port", "0"],
+        stdin=subprocess.PIPE,
+        stdout=output,
+        env=server_env,
+    ) as server,
+):
     try:
-        url = wait_for_server_url(server.stdout)
+        url = wait_for_server_url(server, stdout)
         request = Request(
             f"{url}/api/skill",
             headers={"Authorization": f"Basic {auth}"},

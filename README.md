@@ -43,7 +43,7 @@ npx plugins add allenai/asta-plugins
 # Skills only (loose skill files).
 npx skills add allenai/asta-plugins -g
 
-# OpenCode v2 (skills into ~/.agents/skills).
+# OpenCode v2.4.4+ (skills into ~/.agents/skills).
 npx skills add allenai/asta-plugins -g -a opencode
 
 # Claude Code marketplace (alternative to npx plugins)
@@ -59,10 +59,10 @@ installs it as a dependency. The default `npx plugins add` and `npx skills add`
 commands install all four groups. For selective npx installs, include
 `asta-tools` alongside the layer you select.
 
-OpenCode v2 loads the skills natively. Restart OpenCode after installing. The
-plugin hooks are Claude Code/Codex-only: on OpenCode, the `asta-cli` skill
-installs or updates the `asta` CLI, and OpenCode's own permission prompts
-apply to Asta file access.
+OpenCode 2.4.4 and newer load the skills natively. Restart OpenCode after
+installing. The plugin hooks are Claude Code/Codex-only: on OpenCode, the
+`asta-cli` skill installs or updates the `asta` CLI, and OpenCode's own
+permission prompts apply to Asta file access.
 
 The CLI requires Python 3.11+ and `uv`. Its security-patched `cryptography`
 50.0.0 dependency has no Intel macOS or 32-bit Windows wheels. On Intel macOS,

@@ -4,8 +4,10 @@ import json
 import os
 import re
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 import yaml
@@ -221,7 +223,8 @@ def test_ci_installs_cli_tools_from_the_lockfile_with_read_only_access(job):
     install = next(
         step for step in steps if step.get("run") == "bash scripts/install-ci-clis.sh"
     )
-    assert node["with"]["node-version"] == "22"
+    # The locked skills CLI requires Node 22.20.0 or later, including on cached runners.
+    assert node["with"]["node-version"] == "^22.20.0"
     assert steps.index(node) < steps.index(install)
     assert job["permissions"] == {"contents": "read"}
     assert checkout["with"]["persist-credentials"] == "false"
@@ -564,3 +567,77 @@ def test_plugin_install_verifies_opencode_with_locked_skills_cli():
     )
     runs = [step.get("run", "") for step in job["steps"]]
     assert "bash scripts/verify-opencode-install.sh" in runs
+
+
+def test_freshness_checks_for_opencode_and_skills_updates(tmp_path):
+    lock = json.loads((CI_TOOLS / "package-lock.json").read_text())
+    packages = lock["packages"][""]["dependencies"]
+    overdue = {"@opencode/cli", "skills"}
+    metadata = {}
+    for name, locked in packages.items():
+        latest = "999.0.0" if name in overdue else locked
+        metadata[name] = {
+            "dist-tags.latest": latest,
+            "time": {latest: "2026-11-18T07:00:00Z"},
+        }
+    now = datetime(2026, 11, 18, 13, tzinfo=UTC)
+    result = _run_freshness(tmp_path, now, packages, metadata, [])
+    result.check_returncode()
+    assert [line for line in result.stdout.splitlines() if line.startswith("CLI ")] == [
+        "CLI update stuck: opencode/cli",
+        "CLI update stuck: skills",
+    ]
+
+
+def test_opencode_verifier_handles_noisy_startup_and_invalid_responses(tmp_path):
+    installer = tmp_path / "skills"
+    installer.write_text("#!/bin/sh\nexit 0\n")
+    installer.chmod(0o755)
+    opencode = tmp_path / "opencode"
+    opencode.write_text(
+        f"#!{sys.executable}\n"
+        + dedent("""\
+            import json
+            import os
+            import time
+            from http.server import BaseHTTPRequestHandler, HTTPServer
+            from pathlib import Path
+
+            skill_dir = Path.home() / ".agents/skills"
+            inventory = {"data": [
+                {"id": name, "path": str(skill_dir / name / "SKILL.md")}
+                for name in json.loads(os.environ["ASTA_TEST_SKILL_NAMES"])
+            ]}
+            bodies = iter([b"{", b'{"data":[{}]}', json.dumps(inventory).encode()])
+
+            class SkillsHandler(BaseHTTPRequestHandler):
+                def do_GET(self):
+                    body = next(bodies)
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(body)
+
+            with HTTPServer(("127.0.0.1", 0), SkillsHandler) as server:
+                print("starting OpenCode", flush=True)
+                print('{"url":', end="", flush=True)
+                time.sleep(0.2)
+                print(f'"http://127.0.0.1:{server.server_port}"}}', flush=True)
+                print("server output\\n" * 10000, flush=True)
+                server.serve_forever()
+            """)
+    )
+    opencode.chmod(0o755)
+    names = [path.parent.name for path in ROOT.glob("plugins/*/skills/*/SKILL.md")]
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts/verify-opencode-install.sh")],
+        env={
+            "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+            "SKILLS_CLI_BIN": str(installer),
+            "ASTA_TEST_SKILL_NAMES": json.dumps(names),
+        },
+        timeout=30,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"OpenCode loads all {len(names)} asta skills" in result.stdout

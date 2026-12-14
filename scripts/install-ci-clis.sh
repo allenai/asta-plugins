@@ -8,7 +8,7 @@ npm ci --prefix "$tools" --no-audit --no-fund --engine-strict
 bin="$PWD/$tools/node_modules/.bin"
 claude_version="$("$bin/claude" --version)"
 codex_version="$("$bin/codex" --version)"
-opencode_version="$("$bin/opencode" --version)"
+opencode_version="$(node -p 'require(process.argv[1]).version' "$PWD/$tools/node_modules/@opencode/cli/package.json")"
 plugins_version="$(node -p 'require(process.argv[1]).version' "$PWD/$tools/node_modules/plugins/package.json")"
 skills_version="$(node -p 'require(process.argv[1]).version' "$PWD/$tools/node_modules/skills/package.json")"
 {
