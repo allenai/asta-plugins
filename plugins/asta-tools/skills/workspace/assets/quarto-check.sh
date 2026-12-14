@@ -86,7 +86,10 @@ fi
 # Fail on Quarto warnings (broken citations, dead links, etc.) and on the
 # evidence filter's diagnostics (unknown .ev key, .ev span with no quote),
 # surfacing them in the CI step summary when available.
-warnings=$(sed 's/\x1b\[[0-9;]*m//g' quarto-render.log | grep -E '\[WARNING\]|^WARN:|\[evidence\] \.ev span' || true)
+escape=$(printf '\033')
+warnings=$(sed "s/${escape}\[[0-9;]*m//g" quarto-render.log |
+  grep -E -e '\[WARNING\]|^WARN:' \
+    -e '^\[evidence\] \.ev span (references unknown key "|with no quote= \(or resolvable key\): ")' || true)
 if [ -n "$warnings" ]; then
   echo "::error::Quarto warnings found (broken citations, dead links, unresolved evidence, etc.):"
   echo "$warnings"

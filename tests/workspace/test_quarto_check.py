@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,7 @@ def run_check(tmp_path, render_output):
     quarto.write_text(
         "#!/bin/sh\n"
         "mkdir -p _site && echo '<html></html>' > _site/index.html\n"
-        f"printf '%s\\n' {render_output!r} >&2\n"
+        f"printf '%s\\n' {shlex.quote(render_output)} >&2\n"
     )
     quarto.chmod(0o755)
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
@@ -29,6 +30,7 @@ def run_check(tmp_path, render_output):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX shell stub")
+@pytest.mark.parametrize("color", ["", "\x1b[33m"])
 @pytest.mark.parametrize(
     "diagnostic",
     [
@@ -36,8 +38,9 @@ def run_check(tmp_path, render_output):
         '[evidence] .ev span with no quote= (or resolvable key): "a claim"',
     ],
 )
-def test_evidence_filter_diagnostics_fail_the_check(tmp_path, diagnostic):
-    result = run_check(tmp_path, diagnostic)
+def test_evidence_filter_diagnostics_fail_the_check(tmp_path, diagnostic, color):
+    render_output = f"{color}{diagnostic}\x1b[0m" if color else diagnostic
+    result = run_check(tmp_path, render_output)
     assert result.returncode == 1, result.stdout + result.stderr
     assert "unresolved evidence" in result.stdout
     assert diagnostic in result.stdout
@@ -48,3 +51,17 @@ def test_clean_render_passes(tmp_path):
     result = run_check(tmp_path, "Output created: _site/index.html")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "quarto render OK" in result.stdout
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX shell stub")
+@pytest.mark.parametrize(
+    "render_output",
+    [
+        'Example: [evidence] .ev span references unknown key "k1": "a claim"',
+        "[evidence] .ev span example from the author's $PWD",
+    ],
+)
+def test_incidental_evidence_mentions_pass(tmp_path, render_output):
+    result = run_check(tmp_path, render_output)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert render_output in result.stdout
