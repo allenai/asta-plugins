@@ -15,10 +15,12 @@ an Asta PaperStore JSON (for example a theory run's theory/paperstore.json).
    in its quote is printed as a warning.
 
 Normalisation, applied to quote and source alike: Unicode NFKC (ligatures),
-typographic quotes mapped to plain ones, and runs of whitespace collapsed to one
-space. A hyphen at a line break between letters is tried both ways in the
-source: joined ("inter-\nnational" -> "international") and kept ("well-\nknown"
--> "well-known"). The receipt names the form that matched.
+typographic quotes mapped to plain ones, typographic dashes and the minus sign
+mapped to "-", soft hyphens and zero-width characters dropped, and runs of
+whitespace collapsed to one space. A hyphen at a line break between letters is
+tried both ways in the source: joined ("inter-\nnational" -> "international")
+and kept ("well-\nknown" -> "well-known"). The receipt names the form that
+matched.
 
 Exit 0 when nothing fails (warnings allowed); 1 when a quote is not found or an
 input cannot be read. Stdlib only; PyYAML is used when importable.
@@ -33,10 +35,13 @@ import sys
 import unicodedata
 from pathlib import Path
 
-QUOTES = str.maketrans({c: "'" for c in "‘’‚‛′"}) | (
-    str.maketrans({c: '"' for c in "“”„‟″"})
+QUOTES = (
+    str.maketrans({c: "'" for c in "‘’‚‛′"})
+    | str.maketrans({c: '"' for c in "“”„‟″"})
+    | str.maketrans({c: "-" for c in "‐‑‒–—―−"})
 )
-LINE_HYPHEN = re.compile(r"(?<=[^\W\d_])[-‐][ \t]*\r?\n\s*(?=[^\W\d_])")
+INVISIBLE = dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u2060\ufeff"))
+LINE_HYPHEN = re.compile(r"(?<=[^\W\d_])[-\u00ad][ \t]*\r?\n\s*(?=[^\W\d_])")
 SPAN = re.compile(r"\[([^\[\]]*)\]\{([^{}]*)\}")
 ATTR = re.compile(r"""([\w-]+)=(?:"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+))""")
 NUMBER = re.compile(r"(?<![\w.])[-−]?\d+(?:,\d{3})*(?:\.\d+)?%?")
@@ -49,7 +54,8 @@ class InputError(Exception):
 
 def normalise(text, hyphen=""):
     text = unicodedata.normalize("NFKC", text).translate(QUOTES)
-    return re.sub(r"\s+", " ", LINE_HYPHEN.sub(hyphen, text)).strip()
+    text = LINE_HYPHEN.sub(hyphen, text).translate(INVISIBLE)
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def numbers(text):
@@ -62,7 +68,10 @@ def numbers(text):
 def scalar(text):
     text = text.strip()
     if text.startswith('"'):
-        return json.loads(text)
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise InputError("unsupported string here; install PyYAML") from None
     if text.startswith("'"):
         return text[1:-1].replace("''", "'")
     return {"{}": {}, "[]": [], "": None, "~": None, "null": None}.get(text, text)
@@ -78,6 +87,19 @@ def strip_comment(line):
         elif char == "#" and (i == 0 or line[i - 1].isspace()):
             return line[:i].rstrip()
     return line.rstrip()
+
+
+def closed(value):
+    """Whether a value that opens with a quote also closes it."""
+    quote, j = value[0], 1
+    while j < len(value):
+        if quote == '"' and value[j] == "\\":
+            j += 2
+        elif value[j] == quote and not (quote == "'" and value[j + 1 : j + 2] == "'"):
+            return True
+        else:
+            j += 2 if value[j] == quote else 1
+    return False
 
 
 def read_yaml(path):
@@ -109,6 +131,15 @@ def parse_block_yaml(text, path):
         if item.startswith("- ") or not sep or not isinstance(parent, dict):
             raise InputError(f"{path}:{i}: unsupported YAML here; install PyYAML")
         key, value = str(scalar(key)), value.strip()
+        if value and value[0] in "\"'":
+            start = i
+            while not closed(value):  # a quoted string over several lines
+                if i >= len(lines):
+                    raise InputError(f"{path}:{start}: unterminated string")
+                value = strip_comment(value + " " + lines[i].strip())
+                i += 1
+        if value[:1] in ("{", "[") and value not in ("{}", "[]"):
+            raise InputError(f"{path}:{i}: flow-style YAML here; install PyYAML")
         if value in ("|", "|-", ">", ">-"):
             block = []
             while i < len(lines) and (
@@ -118,7 +149,10 @@ def parse_block_yaml(text, path):
                 i += 1
             parent[key] = ("\n" if value[0] == "|" else " ").join(block).strip()
         elif value:
-            parent[key] = scalar(value)
+            try:
+                parent[key] = scalar(value)
+            except InputError as exc:
+                raise InputError(f"{path}:{i}: {exc}") from None
         else:
             parent[key] = {}
             stack.append((indent, parent[key]))

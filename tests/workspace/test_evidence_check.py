@@ -85,6 +85,39 @@ def test_normalisation(tmp_path, text):
     assert result.returncode == 0, result.stdout
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        QUOTE.replace("benchmark", "bench\u00admark"),
+        QUOTE.replace("benchmark", "bench\u00ad\nmark"),
+        QUOTE.replace("benchmark", "bench\u200bmark"),
+        QUOTE.replace(" of ", "\u00a0of\u00a0"),
+        QUOTE.replace("cross-discipline", "cross\u2013discipline"),
+        QUOTE.replace("peer-reviewed", "peer\u2010reviewed"),
+    ],
+    ids=[
+        "soft hyphen",
+        "soft hyphen at line break",
+        "zero-width space",
+        "no-break space",
+        "en dash",
+        "unicode hyphen",
+    ],
+)
+def test_pdf_text_artefacts_in_source_match(tmp_path, text):
+    project = workspace(tmp_path)
+    result = run(project, source(project, text))
+    assert result.returncode == 0, result.stdout
+
+
+def test_dash_in_quote_matches_hyphen_in_source(tmp_path):
+    project = workspace(
+        tmp_path, quote=QUOTE.replace("peer-reviewed", "peer\u2014reviewed")
+    )
+    result = run(project, source(project, f"Abstract. NatureBench is {QUOTE}."))
+    assert result.returncode == 0, result.stdout
+
+
 def test_hyphenated_word_across_a_line_break_matches(tmp_path):
     project = workspace(tmp_path, quote="a well-known benchmark")
     text = "It is a well-\n  known benchmark."
@@ -240,6 +273,32 @@ def test_block_yaml_fallback_matches_pyyaml():
     expected = yaml.safe_load(text)
     expected["evidence"]["k1"]["provenance"]["corpus_id"] = "289622360"
     assert parsed == expected
+
+
+def test_block_yaml_fallback_reads_a_quote_over_several_lines():
+    text = (
+        "evidence:\n"
+        "  k1:\n"
+        '    quote: "a quote that a YAML writer\n'
+        '      wrapped over two lines" # comment\n'
+        "    cite: k\n"
+        "  k2:\n"
+        "    quote: 'it''s wrapped\n"
+        "      as well'\n"
+    )
+    parsed = load_script().parse_block_yaml(text, Path("evidence.yml"))
+    assert parsed == yaml.safe_load(text)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['  k1: {quote: "flow style", cite: k}\n', '  k1:\n    quote: "never closed\n'],
+    ids=["flow style", "unterminated string"],
+)
+def test_block_yaml_fallback_refuses_what_it_cannot_read(line):
+    module = load_script()
+    with pytest.raises(module.InputError, match="evidence.yml:"):
+        module.parse_block_yaml("evidence:\n" + line, Path("evidence.yml"))
 
 
 def test_example_workspace_has_nothing_to_fix(tmp_path):
