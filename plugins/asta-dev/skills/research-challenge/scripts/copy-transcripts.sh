@@ -123,6 +123,12 @@ fi
 
 # ── OpenCode ─────────────────────────────────────────────────────────────────
 opencode_src=${3:-}
+# A trailing slash or /. makes -L follow a symlink.
+while [[ "$opencode_src" != / && ( "$opencode_src" == */ || "$opencode_src" == */. ) ]]; do
+  opencode_src=${opencode_src%.}
+  opencode_src=${opencode_src%/}
+  opencode_src=${opencode_src:-/}
+done
 count=0
 if [ -d "$opencode_src" ] && [ ! -L "$opencode_src" ]; then
   for f in "$opencode_src"/*.json; do

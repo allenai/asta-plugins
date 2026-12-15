@@ -57,6 +57,15 @@ while [ $# -gt 0 ]; do
         exit 2
       fi
       OPENCODE_EXPORT_DIR="$2"
+      while [[ "$OPENCODE_EXPORT_DIR" != / && ( "$OPENCODE_EXPORT_DIR" == */ || "$OPENCODE_EXPORT_DIR" == */. ) ]]; do
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR%.}
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR%/}
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR:-/}
+      done
+      if [ ! -d "$OPENCODE_EXPORT_DIR" ] || [ -L "$OPENCODE_EXPORT_DIR" ]; then
+        echo "prepare-submission: --opencode-exports needs an existing directory and rejects symlinks" >&2
+        exit 2
+      fi
       shift 2 ;;
     -h|--help)
       sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
