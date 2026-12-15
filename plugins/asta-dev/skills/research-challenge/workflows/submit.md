@@ -14,16 +14,18 @@ This workflow takes user-visible actions (clone, push, PR open). Confirm the pla
 - **Project slug.** Default to the `project:` field in the `RESEARCH_CHALLENGE.md` frontmatter. Confirm with the user — this becomes the new directory name in the upstream repo, so it should be unique and descriptive (kebab-case).
 - **Whether to include the full conversation transcript.** Default yes. Transcripts can be large and may contain incidental content; the user should consent.
 - **Cursor users only.** If any of the work was done in Cursor, ask them to export their chats first: in Cursor, open the command palette (Cmd-Shift-P / Ctrl-Shift-P) → run **"Cursor: Export Chat"** → save the markdown files into `<PROJECT_DIR>/.cursor-chat/`. The transcript-copy script picks up that directory automatically. Reviewers can read the markdown directly on GitHub without any extra tooling. Skip this prompt if the user did not use Cursor.
-- **OpenCode users only.** After the user consents to sharing transcripts, use `opencode session list` in the project directory to identify the sessions they want included. On OpenCode v2.4.4 or later, run the following from the project directory for each selected session. Set `SESSION_ID` to the ID from the list. If the export fails, report the failure and leave any previous export intact. Review the exports for incidental content before submitting.
+- **OpenCode users only.** After the user consents to sharing transcripts, use `opencode session list` in the project directory to identify the sessions they want included. With OpenCode v2.4.4 or later and `jq`, create a fresh private directory for this submission with `OPENCODE_EXPORT_DIR=$(mktemp -d)`. Keep its absolute path for step 4. Run the following from the project directory for each selected `SESSION_ID`. If an export fails, report the failure and leave any successful export in that directory intact. Review the exports before copying them into the submission. [OpenCode v2 session commands](https://opencode.ai/docs/cli/commands/#session)
 
   ```bash
   (
-    mkdir -p .opencode-chat || exit 1
-    tmp_export=$(mktemp .opencode-chat/.export.XXXXXX) || exit 1
+    case "${SESSION_ID:-}" in
+      ''|-*|*[!A-Za-z0-9_-]*) printf 'Invalid OpenCode session ID\n' >&2; exit 1 ;;
+    esac
+    tmp_export=$(mktemp "${OPENCODE_EXPORT_DIR:?}/.export.XXXXXX") || exit 1
     trap 'rm -f -- "$tmp_export"' EXIT
     opencode session export "$SESSION_ID" > "$tmp_export" &&
-      [ -s "$tmp_export" ] &&
-      mv -- "$tmp_export" ".opencode-chat/$SESSION_ID.json"
+      jq -es 'length == 1 and (.[0] | type == "object")' "$tmp_export" >/dev/null &&
+      mv -- "$tmp_export" "$OPENCODE_EXPORT_DIR/$SESSION_ID.json"
   )
   ```
 - **Which artifacts to include.** Default to the list under `## Artifacts` in the report. Confirm before copying.
@@ -45,8 +47,8 @@ Transcript source paths depend on which coding agent the user is running. Check 
 |---|---|---|
 | Claude Code | `~/.claude/projects/<ENCODED_CWD>/*.jsonl` | Path encodes cwd: `$(pwd \| sed 's\|/\|-\|g')`. |
 | Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl` | Organized by date, not cwd. Filter by the `cwd` field embedded in each rollout's first JSON record. |
-| Cursor | `<PROJECT_DIR>/.cursor-chat/` | user-populated via Cursor's "Export Chat" command (see step 0 below) |
-| OpenCode | `<PROJECT_DIR>/.opencode-chat/*.json` | User-selected session exports |
+| Cursor | `<PROJECT_DIR>/.cursor-chat/` | User-populated via Cursor's "Export Chat" command |
+| OpenCode | `$OPENCODE_EXPORT_DIR/*.json` | Sessions selected for this submission |
 
 Warn the user if none of the candidates exist, but allow submission to proceed without transcripts.
 
@@ -79,7 +81,7 @@ The report is renamed to `README.md` so it renders on the directory's GitHub pag
 Run the skill's `scripts/copy-transcripts.sh` to detect and copy transcripts from Claude Code, Codex CLI, Cursor, and OpenCode in one pass.
 
 ```bash
-"$SKILL_DIR/scripts/copy-transcripts.sh" "$PROJECT_DIR" "$PROJECT_SLUG/conversation"
+"$SKILL_DIR/scripts/copy-transcripts.sh" "$PROJECT_DIR" "$PROJECT_SLUG/conversation" "${OPENCODE_EXPORT_DIR:-}"
 ```
 
 Source locations probed (you don't need to compute these yourself; the script does):
@@ -88,8 +90,10 @@ Source locations probed (you don't need to compute these yourself; the script do
 |---|---|---|
 | Claude Code | `~/.claude/projects/<encoded-cwd>/*.jsonl` | path encodes cwd (slash→dash) |
 | Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl` | `cwd` field in each rollout's first record |
-| Cursor | `~/Library/Application Support/Cursor/User/workspaceStorage/<hash>/` (macOS) · `~/.config/Cursor/User/workspaceStorage/<hash>/` (Linux) | `workspace.json` `folder` URI matches `file://$PROJECT_DIR` |
-| OpenCode | `<PROJECT_DIR>/.opencode-chat/*.json` | User-selected session exports |
+| Cursor | `<PROJECT_DIR>/.cursor-chat/` | User-populated via Cursor's "Export Chat" command |
+| OpenCode | `$OPENCODE_EXPORT_DIR/*.json` | Only when an export directory was supplied for this submission |
+
+After copying, delete the temporary OpenCode export directory created for this submission. Delete it as well if the user cancels before copying.
 
 The script writes one block per agent to stdout in the form:
 

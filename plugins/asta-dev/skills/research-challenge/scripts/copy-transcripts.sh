@@ -3,16 +3,16 @@
 # project into a destination directory, organized by agent.
 #
 # Collects transcripts from Claude Code, Codex CLI, Cursor, and OpenCode
-# and copies any that match the given project directory. Each agent's files
-# land in their own subdirectory of DEST_DIR.
+# into separate subdirectories of DEST_DIR.
 #
 # Usage:
-#   scripts/copy-transcripts.sh PROJECT_DIR DEST_DIR
+#   scripts/copy-transcripts.sh PROJECT_DIR DEST_DIR [OPENCODE_EXPORT_DIR]
 #
 # Where:
 #   PROJECT_DIR — absolute path to the user's project (cwd at the time of work)
 #   DEST_DIR    — directory to write transcripts into (created if missing).
 #                 Subdirectories created: claude-code/, codex/, cursor/, opencode/
+#   OPENCODE_EXPORT_DIR — directory of OpenCode exports approved for this submission
 #
 # Output (stdout, key: value lines, one block per agent):
 #   agent:   claude-code | codex | cursor | opencode
@@ -27,8 +27,8 @@
 #   2 — bad arguments
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: copy-transcripts.sh PROJECT_DIR DEST_DIR" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "usage: copy-transcripts.sh PROJECT_DIR DEST_DIR [OPENCODE_EXPORT_DIR]" >&2
   exit 2
 fi
 
@@ -122,8 +122,7 @@ else
 fi
 
 # ── OpenCode ─────────────────────────────────────────────────────────────────
-# Copy explicitly selected exports from the project directory.
-opencode_src="$PROJECT_DIR/.opencode-chat"
+opencode_src=${3:-}
 count=0
 if [ -d "$opencode_src" ] && [ ! -L "$opencode_src" ]; then
   for f in "$opencode_src"/*.json; do
