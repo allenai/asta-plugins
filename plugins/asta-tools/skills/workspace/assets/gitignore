@@ -3,6 +3,7 @@
 _site/
 /.quarto/
 quarto-render.*
+evidence-check.json
 
 # Fetched from the workspace skill before each render (tracks the latest
 # asta-plugins version tag by default; see the workspace-assets target in Makefile).

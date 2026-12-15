@@ -126,7 +126,7 @@ Edit `.qmd` files on GitHub directly or in any editor.
 |---|---|
 | `make preview` | live preview on port 4848 |
 | `make render` | build to `_site/` |
-| `make check` | run the same quality gates CI runs (render + warning validation) |
+| `make check` | run the same quality gates CI runs (render + warning validation, plus the evidence gate when `ASTA_EVIDENCE_SOURCES` is set) |
 | `make clean` | wipe Quarto build artifacts |
 | `make paper` | compile a separate LaTeX source paper using its latexmkrc |
 | `make paper-clean` | clean that paper's build outputs |
@@ -270,6 +270,8 @@ CI generates viewers once using the called workflow revision and committed scrip
 A committed `scripts/paper-viewer.py` overrides the generator. Overrides are selected per script, so you can customize discovery alone. A custom `scripts/paper-discovery.py` must output a JSON object with a `papers` array of relative directory strings, such as `{"papers": ["paper"]}`; keep that contract compatible with the viewer selected by the project. The generator validates the whole list before creating pages. This supports separately written LaTeX papers; Quarto-to-PDF stays an on-demand render of the `.qmd` source.
 
 CI runs `make check` — the identical command you can run locally before pushing, so a local pass predicts the CI result. New quality gates belong in the `check` target (or a prerequisite target), not in workflow files, so local and CI can't drift.
+
+With managed rules, `make check` can also check `evidence.yml` quotes against local source text. Set `ASTA_EVIDENCE_SOURCES` in the Makefile or on the command line to directories of `<cite>.txt` or `<corpus_id>.txt` files (`.md` also works), or to an Asta PaperStore JSON such as a theory run's `theory/paperstore.json`. A quote that is not word for word in its source fails the check; matching ignores ligatures, typographic quotes and dashes, soft hyphens and whitespace, and tries a hyphen at a line break in the source both joined and kept. Found quotes get a receipt (source SHA-256, match offset and the hyphen form that matched) in `evidence-check.json`. Entries without local source text are listed as not checked and never fail. An `.ev` span that states a number its quote does not gets a warning only. Unset, the gate does nothing.
 
 Projects can set `artifact-command: make preview-artifact-check` under the reusable workflow's `with:` inputs to validate or extend the completed `_site/` (including paper previews and What changed). It runs with read-only permissions before upload and deployment; a failure prevents publication. Leave it unset to keep the usual behavior of publishing the Quarto site even when a paper fails.
 
