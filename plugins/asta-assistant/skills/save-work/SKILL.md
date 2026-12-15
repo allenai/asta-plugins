@@ -26,8 +26,7 @@ Closes out finished work: updates `project.md`, indexes the work READMEs so they
 2. **Index each one.** For each finished item:
    ```bash
    README_PATH="$(pwd)/work/<slug>/README.md"
-   asta documents add "file://${README_PATH}" \
-     --root work \
+   asta documents --root work add "file://${README_PATH}" \
      --name="<one-line summary from project.md>" \
      --summary="<paste the Goal section's first paragraph>" \
      --tags="asta-assistant,work,<slug>" \

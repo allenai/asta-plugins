@@ -2,7 +2,7 @@
 # copy-transcripts.sh — copy coding-agent conversation transcripts for a
 # project into a destination directory, organized by agent.
 #
-# Detects transcripts from three coding agents (Claude Code, Codex CLI, Cursor)
+# Collects transcripts from Claude Code, Codex CLI, Cursor, and OpenCode
 # and copies any that match the given project directory. Each agent's files
 # land in their own subdirectory of DEST_DIR.
 #
@@ -12,10 +12,10 @@
 # Where:
 #   PROJECT_DIR — absolute path to the user's project (cwd at the time of work)
 #   DEST_DIR    — directory to write transcripts into (created if missing).
-#                 Subdirectories created: claude-code/, codex/, cursor/
+#                 Subdirectories created: claude-code/, codex/, cursor/, opencode/
 #
 # Output (stdout, key: value lines, one block per agent):
-#   agent:   claude-code | codex | cursor
+#   agent:   claude-code | codex | cursor | opencode
 #   status:  copied | none | unsupported
 #   count:   <n>            (only when status=copied)
 #   path:    <dest path>    (only when status=copied)
@@ -119,6 +119,25 @@ if [ -d "$cursor_src" ]; then
   fi
 else
   printf 'agent: cursor\nstatus: none\nreason: no .cursor-chat directory in project (use Cursor'\''s Export Chat to populate it)\n\n'
+fi
+
+# ── OpenCode ─────────────────────────────────────────────────────────────────
+# Copy explicitly selected exports from the project directory.
+opencode_src="$PROJECT_DIR/.opencode-chat"
+count=0
+if [ ! -L "$opencode_src" ]; then
+  for f in "$opencode_src"/*.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    out="$DEST_DIR/opencode"
+    mkdir -p "$out"
+    cp "$f" "$out/"
+    count=$((count + 1))
+  done
+fi
+if [ "$count" -gt 0 ]; then
+  printf 'agent: opencode\nstatus: copied\ncount: %d\npath: %s\n' "$count" "$out"
+else
+  printf 'agent: opencode\nstatus: none\n'
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────
