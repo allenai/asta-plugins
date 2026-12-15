@@ -125,19 +125,19 @@ fi
 # Copy explicitly selected exports from the project directory.
 opencode_src="$PROJECT_DIR/.opencode-chat"
 count=0
-if [ ! -L "$opencode_src" ]; then
+if [ -d "$opencode_src" ] && [ ! -L "$opencode_src" ]; then
   for f in "$opencode_src"/*.json; do
-    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || continue
     out="$DEST_DIR/opencode"
     mkdir -p "$out"
-    cp "$f" "$out/"
+    cp -- "$f" "$out/"
     count=$((count + 1))
   done
 fi
 if [ "$count" -gt 0 ]; then
-  printf 'agent: opencode\nstatus: copied\ncount: %d\npath: %s\n' "$count" "$out"
+  printf 'agent: opencode\nstatus: copied\ncount: %d\npath: %s\n\n' "$count" "$out"
 else
-  printf 'agent: opencode\nstatus: none\n'
+  printf 'agent: opencode\nstatus: none\n\n'
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────
