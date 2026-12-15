@@ -17,10 +17,10 @@ an Asta PaperStore JSON (for example a theory run's theory/paperstore.json).
 Normalisation, applied to quote and source alike: Unicode NFKC (ligatures),
 typographic quotes mapped to plain ones, typographic dashes and the minus sign
 mapped to "-", soft hyphens and zero-width characters dropped, and runs of
-whitespace collapsed to one space. A hyphen at a line break between letters is
-tried both ways in the source: joined ("inter-\nnational" -> "international")
-and kept ("well-\nknown" -> "well-known"). The receipt names the form that
-matched.
+whitespace collapsed to one space. Each hyphen at a line break between letters
+is tried both ways in the source, on its own: joined ("inter-\nnational" ->
+"international") or kept ("well-\nknown" -> "well-known"). The receipt names
+the form that matched: joined, kept, or mixed when one quote needed both.
 
 Exit 0 when nothing fails (warnings allowed); 1 when a quote is not found or an
 input cannot be read. Stdlib only; PyYAML is used when importable.
@@ -50,6 +50,23 @@ SKIP_DIRS = {"_site", "_extensions", "build", "venv", "node_modules", "paper-pre
 
 class InputError(Exception):
     pass
+
+
+BREAK = "\ue000"  # marks a hyphen at a line break, so each can match either way
+
+
+def break_pattern(needle):
+    """The quote as a regex in which each line-break hyphen may be joined or kept."""
+    out = []
+    for i, char in enumerate(needle):
+        before, after = needle[i - 1 : i], needle[i + 1 : i + 2]
+        if char == "-" and before.isalpha() and after.isalpha():
+            out.append(f"(?:-|{BREAK})")
+            continue
+        out.append(re.escape(char))
+        if char.isalpha() and after.isalpha():
+            out.append(f"{BREAK}?")
+    return "".join(out)
 
 
 def normalise(text, hyphen=""):
@@ -252,6 +269,10 @@ def check_quotes(entries, sources, report):
             offset = normalise(text, hyphen).find(needle)
             if offset >= 0:
                 break
+        else:  # one quote may need some breaks joined and others kept
+            marked = normalise(text, BREAK)
+            match = BREAK in marked and re.search(break_pattern(needle), marked)
+            form, offset = "mixed", match.start() if match else -1
         if offset < 0:
             failed += 1
             print(

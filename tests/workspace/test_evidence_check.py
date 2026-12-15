@@ -128,6 +128,23 @@ def test_hyphenated_word_across_a_line_break_matches(tmp_path):
     assert receipt["offset"] == "It is a well-known benchmark.".index("a well-known")
 
 
+def test_split_word_and_broken_compound_in_one_quote_match(tmp_path):
+    project = workspace(tmp_path, quote="a well-known and significant drop")
+    text = "It shows a well-\nknown and signi-\nficant drop in scores."
+    result = run(project, source(project, text))
+    assert result.returncode == 0, result.stdout
+    [receipt] = report(project)["receipts"]
+    assert receipt["line_break_hyphens"] == "mixed"
+    assert receipt["offset"] == "It shows a well-known and signi-ficant".index("a well")
+
+
+def test_mixed_breaks_still_fail_a_changed_word(tmp_path):
+    project = workspace(tmp_path, quote="a well-known and important drop")
+    text = "It shows a well-\nknown and signi-\nficant drop in scores."
+    result = run(project, source(project, text))
+    assert result.returncode == 1
+
+
 def test_split_word_receipt_says_joined(tmp_path):
     project = workspace(tmp_path, quote="an international benchmark")
     result = run(project, source(project, "It is an inter-\nnational benchmark."))
