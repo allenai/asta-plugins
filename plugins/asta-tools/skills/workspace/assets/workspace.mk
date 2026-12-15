@@ -7,7 +7,7 @@ PYTHON ?= python3
 ASTA_WORKSPACE_VIEWERS ?= 1
 workspace_script = $(or $(firstword $(wildcard scripts/$(1) $(ASTA_WORKSPACE_SCRIPTS)/$(1))),$(error Missing $(1): update the Asta CLI and run 'asta workspace sync --refresh' or add scripts/$(1) to customize it))
 
-.PHONY: preview render clean dev deployed-url check workspace-shared-check workspace-assets preview-baseline preview-ready workspace-viewers
+.PHONY: preview render clean dev deployed-url check workspace-shared-check workspace-evidence-check workspace-assets preview-baseline preview-ready workspace-viewers
 
 # The project Makefile passes its selected workflow ref to the evidence fetch.
 # Standalone use can set ASTA_PLUGINS_REF or resolve the latest release tag.
@@ -197,6 +197,17 @@ ASTA_WORKSPACE_CHECK := 1
 check: workspace-shared-check
 workspace-shared-check: workspace-assets workspace-viewers
 	sh $(call workspace_script,quarto-check.sh)
+
+# Optional evidence gate. Name local source text for evidence.yml quotes, for
+# example `ASTA_EVIDENCE_SOURCES = sources theory/paperstore.json`: directories
+# of <cite>.txt/.md or <corpus_id>.txt/.md files, or Asta PaperStore JSON
+# (whitespace-separated, no spaces within paths). `make check` then fails when
+# a quote is not word for word in its source and warns when an .ev span states
+# a number its quote does not. Unset, nothing runs.
+ASTA_EVIDENCE_SOURCES ?=
+check: workspace-evidence-check
+workspace-evidence-check:
+	$(if $(strip $(ASTA_EVIDENCE_SOURCES)),$(PYTHON) $(call workspace_script,evidence-check.py) $(ASTA_EVIDENCE_SOURCES))
 
 clean:
 	rm -rf _site .quarto

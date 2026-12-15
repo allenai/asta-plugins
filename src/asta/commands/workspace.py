@@ -45,7 +45,13 @@ DIFF_SCRIPT = "what-changed.py"
 DECK_SCRIPT = "deck-review.py"
 # The diff engine DIFF_SCRIPT loads from its own directory.
 ENGINE_SCRIPT = "diff-engine.py"
-SCRIPTS = CHECK_SCRIPTS + VIEWER_SCRIPTS + (DIFF_SCRIPT, DECK_SCRIPT, ENGINE_SCRIPT)
+# Optional; workspace-evidence-check runs it only when ASTA_EVIDENCE_SOURCES is set.
+EVIDENCE_SCRIPT = "evidence-check.py"
+SCRIPTS = (
+    CHECK_SCRIPTS
+    + VIEWER_SCRIPTS
+    + (DIFF_SCRIPT, DECK_SCRIPT, ENGINE_SCRIPT, EVIDENCE_SCRIPT)
+)
 MANAGED_SCRIPTS_MARKER = b"ASTA_WORKSPACE_MANAGED_SCRIPTS := 1"
 WORKFLOW_LINE = re.compile(
     r"^\s*uses:\s*(?P<quote>['\"]?)"

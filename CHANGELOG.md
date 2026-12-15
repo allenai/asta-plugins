@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- A workspace's `make check` can now check that each `evidence.yml` quote
+  appears word for word in local source text, set with `ASTA_EVIDENCE_SOURCES`
+  (text files or an Asta PaperStore). A missing quote fails the check; a
+  number in an `.ev` span that its quote does not state is only a warning.
+
 - A workspace's `make check` now fails when the evidence filter reports an
   `.ev` span with an unknown key or no quote. These diagnostics were printed
   during the render but did not fail the check.
