@@ -2,20 +2,20 @@
 # copy-transcripts.sh — copy coding-agent conversation transcripts for a
 # project into a destination directory, organized by agent.
 #
-# Detects transcripts from three coding agents (Claude Code, Codex CLI, Cursor)
-# and copies any that match the given project directory. Each agent's files
-# land in their own subdirectory of DEST_DIR.
+# Collects transcripts from Claude Code, Codex CLI, Cursor, and OpenCode
+# into separate subdirectories of DEST_DIR.
 #
 # Usage:
-#   scripts/copy-transcripts.sh PROJECT_DIR DEST_DIR
+#   scripts/copy-transcripts.sh PROJECT_DIR DEST_DIR [OPENCODE_EXPORT_DIR]
 #
 # Where:
 #   PROJECT_DIR — absolute path to the user's project (cwd at the time of work)
 #   DEST_DIR    — directory to write transcripts into (created if missing).
-#                 Subdirectories created: claude-code/, codex/, cursor/
+#                 Subdirectories created: claude-code/, codex/, cursor/, opencode/
+#   OPENCODE_EXPORT_DIR — directory of OpenCode exports approved for this submission
 #
 # Output (stdout, key: value lines, one block per agent):
-#   agent:   claude-code | codex | cursor
+#   agent:   claude-code | codex | cursor | opencode
 #   status:  copied | none | unsupported
 #   count:   <n>            (only when status=copied)
 #   path:    <dest path>    (only when status=copied)
@@ -27,8 +27,8 @@
 #   2 — bad arguments
 set -euo pipefail
 
-if [ "$#" -ne 2 ]; then
-  echo "usage: copy-transcripts.sh PROJECT_DIR DEST_DIR" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+  echo "usage: copy-transcripts.sh PROJECT_DIR DEST_DIR [OPENCODE_EXPORT_DIR]" >&2
   exit 2
 fi
 
@@ -119,6 +119,30 @@ if [ -d "$cursor_src" ]; then
   fi
 else
   printf 'agent: cursor\nstatus: none\nreason: no .cursor-chat directory in project (use Cursor'\''s Export Chat to populate it)\n\n'
+fi
+
+# ── OpenCode ─────────────────────────────────────────────────────────────────
+opencode_src=${3:-}
+# A trailing slash or /. makes -L follow a symlink.
+while [[ "$opencode_src" != / && ( "$opencode_src" == */ || "$opencode_src" == */. ) ]]; do
+  opencode_src=${opencode_src%.}
+  opencode_src=${opencode_src%/}
+  opencode_src=${opencode_src:-/}
+done
+count=0
+if [ -d "$opencode_src" ] && [ ! -L "$opencode_src" ]; then
+  for f in "$opencode_src"/*.json; do
+    [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || continue
+    out="$DEST_DIR/opencode"
+    mkdir -p "$out"
+    cp -- "$f" "$out/"
+    count=$((count + 1))
+  done
+fi
+if [ "$count" -gt 0 ]; then
+  printf 'agent: opencode\nstatus: copied\ncount: %d\npath: %s\n\n' "$count" "$out"
+else
+  printf 'agent: opencode\nstatus: none\n\n'
 fi
 
 # ── Summary ──────────────────────────────────────────────────────────────────

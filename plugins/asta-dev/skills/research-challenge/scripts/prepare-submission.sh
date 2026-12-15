@@ -8,7 +8,7 @@
 #   2. Check out a new branch  add-<slug>  off the default branch.
 #   3. Verify the upstream does not already contain a <slug>/ directory.
 #   4. Copy <PROJECT_DIR>/RESEARCH_CHALLENGE.md → <slug>/README.md.
-#   5. Invoke copy-transcripts.sh "<PROJECT_DIR>" "<slug>/conversation".
+#   5. Invoke copy-transcripts.sh with the project, destination, and optional OpenCode exports.
 #   6. Parse "## Artifacts" in the report, extract each bullet of the form
 #      `- \`<path>\` …`, existence-filter, and pipe through copy-artifacts.sh
 #      → "<slug>/artifacts".
@@ -16,7 +16,7 @@
 #      caller should run after review (commit / push / pr create).
 #
 # Usage:
-#   prepare-submission.sh PROJECT_DIR [--slug SLUG] [--upstream OWNER/REPO]
+#   prepare-submission.sh PROJECT_DIR [--slug SLUG] [--upstream OWNER/REPO] [--opencode-exports DIR]
 #
 # Defaults:
 #   SLUG     → frontmatter `project:` field in RESEARCH_CHALLENGE.md
@@ -45,11 +45,28 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR=""
 SLUG=""
 UPSTREAM="allenai/asta-research-challenge"
+OPENCODE_EXPORT_DIR=""
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --slug)     SLUG="$2"; shift 2 ;;
     --upstream) UPSTREAM="$2"; shift 2 ;;
+    --opencode-exports)
+      if [ "$#" -lt 2 ] || [[ "$2" != /* ]]; then
+        echo "prepare-submission: --opencode-exports needs an absolute directory path" >&2
+        exit 2
+      fi
+      OPENCODE_EXPORT_DIR="$2"
+      while [[ "$OPENCODE_EXPORT_DIR" != / && ( "$OPENCODE_EXPORT_DIR" == */ || "$OPENCODE_EXPORT_DIR" == */. ) ]]; do
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR%.}
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR%/}
+        OPENCODE_EXPORT_DIR=${OPENCODE_EXPORT_DIR:-/}
+      done
+      if [ ! -d "$OPENCODE_EXPORT_DIR" ] || [ -L "$OPENCODE_EXPORT_DIR" ]; then
+        echo "prepare-submission: --opencode-exports needs an existing directory and rejects symlinks" >&2
+        exit 2
+      fi
+      shift 2 ;;
     -h|--help)
       sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
       exit 0 ;;
@@ -66,7 +83,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$PROJECT_DIR" ]; then
-  echo "usage: prepare-submission.sh PROJECT_DIR [--slug SLUG] [--upstream OWNER/REPO]" >&2
+  echo "usage: prepare-submission.sh PROJECT_DIR [--slug SLUG] [--upstream OWNER/REPO] [--opencode-exports DIR]" >&2
   exit 2
 fi
 PROJECT_DIR="$(cd "$PROJECT_DIR" && pwd)"
@@ -119,7 +136,7 @@ cp "$REPORT" "$SLUG/README.md"
 # 5. Transcripts
 transcripts_total=0
 if [ -x "$SCRIPT_DIR/copy-transcripts.sh" ]; then
-  tc_out=$("$SCRIPT_DIR/copy-transcripts.sh" "$PROJECT_DIR" "$SLUG/conversation")
+  tc_out=$("$SCRIPT_DIR/copy-transcripts.sh" "$PROJECT_DIR" "$SLUG/conversation" "$OPENCODE_EXPORT_DIR")
   transcripts_total=$(printf '%s\n' "$tc_out" | awk '/^total_bytes:/{print $2; exit}')
 fi
 transcripts_total=${transcripts_total:-0}
