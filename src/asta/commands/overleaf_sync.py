@@ -43,12 +43,16 @@ IMPORT_BODY = (
     "Merge this PR to bring them into the workspace. This paper's sync imports "
     "only: it does not merge this PR or publish workspace changes back to Overleaf."
 )
-IMPORT_CONFLICT_BODY = IMPORT_BODY.replace("Merge this PR", "Resolve, then merge this PR")
+IMPORT_CONFLICT_BODY = IMPORT_BODY.replace(
+    "Merge this PR", "Resolve, then merge this PR"
+)
 
 
 def import_only(config: dict) -> bool:
     """Whether the pairing record limits sync to opening import PRs."""
     return config.get("schedule") == "import"
+
+
 RECORD_MARKER = "<!-- asta-overleaf-record-not-used -->"
 # Replaces RECORD_MARKER once the record counts again, so a later fallback posts anew.
 RECORD_RESOLVED_MARKER = "<!-- asta-overleaf-record-used-again -->"

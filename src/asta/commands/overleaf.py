@@ -1291,7 +1291,9 @@ def pull(
     """Copy the Overleaf project into the paper directory and record its commit."""
     if import_only:
         if schedule is False:
-            raise click.UsageError("--import-only cannot be combined with --no-schedule.")
+            raise click.UsageError(
+                "--import-only cannot be combined with --no-schedule."
+            )
         schedule = "import"
     root, paper, prefix = resolve(project, paired_directory(project, directory))
     config = load_config(paper)
