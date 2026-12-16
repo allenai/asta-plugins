@@ -545,7 +545,12 @@ def resolve_schedule_conflict(work: Path, prefix: str) -> bool:
     imported = ours.get("base")
     if not isinstance(imported, str) or not ov.SHA.fullmatch(imported):
         return False
-    if base.get("schedule", False) == theirs.get("schedule", False):
+    base_schedule = base.get("schedule", False)
+    default_schedule = theirs.get("schedule", False)
+    if (type(base_schedule), base_schedule) == (
+        type(default_schedule),
+        default_schedule,
+    ):
         return False
 
     # Apart from a format stamp, each side must have updated only its own field.
@@ -1019,11 +1024,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                                 raise ov.SyncError(
                                     "Could not merge the workspace base; check Git merge configuration and retry."
                                 )
-                            if record in paths and resolve_schedule_conflict(
+                            if paths != [record] or not resolve_schedule_conflict(
                                 work, prefix
                             ):
-                                paths.remove(record)
-                            if paths:
                                 raise conflict_message(work, tip, paths, pr["url"])
                         if (work / ".git/MERGE_HEAD").exists():
                             ov.git(

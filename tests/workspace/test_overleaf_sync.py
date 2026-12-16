@@ -811,6 +811,27 @@ def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
     )
 
 
+def test_import_only_opens_pr_to_record_empty_overleaf_commit(setup, github):
+    seed, project = prepare(setup)
+    import_only(project)
+    git(seed, "commit", "--allow-empty", "-m", "Empty Overleaf commit")
+    git(seed, "push", "origin", "HEAD")
+    overleaf_head = git(seed, "rev-parse", "HEAD")
+
+    result = invoke(project)
+
+    assert result.exit_code == 0, result.output
+    assert len(github["prs"]) == 1
+    assert not github["merges"]
+    branch = "asta/overleaf-sync/1234567"
+    git(project, "fetch", "origin", branch)
+    record = ".asta/overleaf/paper.json"
+    assert git(project, "diff", "--name-only", "main", f"origin/{branch}") == record
+    pairing = json.loads(git(project, "show", f"origin/{branch}:{record}"))
+    assert pairing["base"] == overleaf_head
+    assert pairing["schedule"] == "import"
+
+
 def test_stale_two_way_checkout_cannot_publish_after_switch_to_import(setup, github):
     seed, project = prepare(setup)
     (project / "paper/main.tex").write_text("workspace-only change\n")
@@ -864,7 +885,14 @@ def test_switch_to_import_after_merge_completes_without_publishing(
 
 @pytest.mark.parametrize(
     ("old_mode", "new_mode"),
-    [(True, "import"), ("import", True), ("import", False), (False, True)],
+    [
+        (True, "import"),
+        ("import", True),
+        ("import", False),
+        (False, True),
+        (1, True),
+        (0, False),
+    ],
 )
 @pytest.mark.parametrize("legacy", [False, True])
 def test_open_sync_pr_retains_imported_base_when_mode_changes(
@@ -908,6 +936,7 @@ def test_open_sync_pr_retains_imported_base_when_mode_changes(
         git(project, "show", f"origin/{branch}:.asta/overleaf/paper.json")
     )
     assert pairing.get("schedule", False) == new_mode
+    assert type(pairing.get("schedule", False)) is type(new_mode)
     assert pairing["base"] == overleaf_head == git(seed, "rev-parse", "HEAD")
 
 
@@ -932,6 +961,31 @@ def test_mode_change_does_not_resolve_conflicting_base_edits(setup, github):
     assert original in git(
         project, "ls-remote", "origin", "refs/heads/asta/overleaf-sync/1234567"
     )
+    assert not github["merges"]
+
+
+def test_base_merge_reports_paper_and_schedule_conflicts_together(setup, github):
+    seed, project = prepare(setup)
+    overleaf_edit(seed, "main.tex", "Overleaf conflict\n")
+    assert invoke(project).exit_code == 0
+    original = github["prs"][0]["headRefOid"]
+
+    (project / "paper/main.tex").write_text("Workspace conflict\n")
+    commit_all(project)
+    paper_edit = git(project, "rev-parse", "HEAD")
+    import_only(project)
+    schedule_edit = git(project, "rev-parse", "HEAD")
+
+    result = invoke(project)
+
+    assert result.exit_code == 0, result.output
+    assert "conflicts in .asta/overleaf/paper.json, paper/main.tex" in result.output
+    body = github["prs"][0]["body"]
+    assert body.startswith(sync.IMPORT_CONFLICT_BODY)
+    assert paper_edit in body
+    assert schedule_edit in body
+    branch = "refs/heads/asta/overleaf-sync/1234567"
+    assert git(project, "ls-remote", "origin", branch).split()[0] == original
     assert not github["merges"]
 
 
