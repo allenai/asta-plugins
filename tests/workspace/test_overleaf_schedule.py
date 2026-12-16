@@ -224,6 +224,9 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
         "repos/o/on/contents/.asta/overleaf/nested/b.json": encoded(
             b'{"schedule": true}'
         ),
+        "repos/o/import/contents/.asta/overleaf/paper.json": encoded(
+            b'{"schedule": "import"}'
+        ),
         "repos/o/off/contents/.asta/overleaf/paper.json": encoded(
             b'{"schedule": false}'
         ),
@@ -237,6 +240,7 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
                 search_page(
                     search_hit("on"),
                     search_hit("on", ".asta/overleaf/nested/b.json"),
+                    search_hit("import"),
                     search_hit("off"),
                     search_hit("elsewhere", "docs/.asta/overleaf/paper.json"),
                     search_hit("gone"),
@@ -256,7 +260,7 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
     assert len(searches) == 1
     query = next(a for a in searches[0] if a.startswith("q="))
     assert query == "q=schedule in:file path:.asta/overleaf extension:json user:o"
-    assert found == {"o/on": None, "o/broken": found["o/broken"]}
+    assert found == {"o/on": None, "o/import": None, "o/broken": found["o/broken"]}
     assert "HTTP 502" in found["o/broken"]
 
 

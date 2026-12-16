@@ -1172,6 +1172,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     # a later quiet run; never merge a just-created/updated head.
                     if importing:
                         reset_status(root, repo, pr, notice, importing=importing)
+                        close_attention(root, repo, project_id)
                         verb = (
                             "Opened"
                             if opened
@@ -1257,9 +1258,13 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     tip = ov.git("rev-parse", "FETCH_HEAD", cwd=work)
                     ov.git("checkout", "--detach", tip, cwd=work)
                     if import_only(ov.load_config(work / prefix)):
-                        raise ov.SyncError(
-                            "The default branch switched to import-only; retry without publishing."
+                        close_attention(root, repo, project_id)
+                        message = (
+                            "The sync PR merged. The default branch switched to "
+                            "import-only, so this run skipped publication."
                         )
+                        click.echo(message)
+                        return COMPLETE, message
                 if importing:
                     close_attention(root, repo, project_id)
                     message = "No new Overleaf edits to import."

@@ -798,10 +798,12 @@ def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
     assert len(github["prs"]) == 1
     assert github["prs"][0]["body"].startswith(sync.IMPORT_BODY)
     assert "a person merges it" in result.output
-    # A quiet rerun with the PR open still leaves the merge to a person.
+    sync.report(project, "allenai/test", "1234567", "Earlier sync failed.")
+    # A healthy rerun clears the failure notice while the PR waits for a person.
     result = invoke(project)
     assert result.exit_code == 0, result.output
     assert "a person merges it" in result.output
+    assert github["issues"][0]["state"] == "closed"
     assert not github["merges"]
     assert git(seed, "rev-parse", "HEAD") == overleaf_head
     assert not git(
@@ -825,6 +827,39 @@ def test_stale_two_way_checkout_cannot_publish_after_switch_to_import(setup, git
     assert "changed the Overleaf sync mode" in result.output
     assert git(seed, "rev-parse", "HEAD") == overleaf
     assert not github["prs"] and not github["merges"]
+
+
+def test_switch_to_import_after_merge_completes_without_publishing(
+    setup, github, monkeypatch
+):
+    seed, project = prepare(setup)
+    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
+    overleaf_head = git(seed, "rev-parse", "HEAD")
+    assert invoke(project).exit_code == 0
+    github["prs"][0]["statusCheckRollup"] = [{"state": "SUCCESS"}]
+    github["allow_merge"] = True
+    original = sync.gh
+
+    def switch_after_merge(root, *args, **kwargs):
+        result = original(root, *args, **kwargs)
+        if args[:2] == ("pr", "merge"):
+            origin = project.parent / "workspace.git"
+            other = project.parent / "other"
+            git(project, "clone", str(origin), str(other))
+            (other / "paper/notes.tex").write_text("Workspace edit\n")
+            import_only(other)
+        return result
+
+    monkeypatch.setattr(sync, "gh", switch_after_merge)
+
+    result = invoke(project)
+
+    assert result.exit_code == 0, result.output
+    assert "switched to import-only" in result.output
+    assert len(github["merges"]) == 1
+    assert not github["prs"] and not github["issues"]
+    assert git(seed, "rev-parse", "HEAD") == overleaf_head
+    assert not git(project, "ls-remote", "origin", sync.ov.record_ref(URL))
 
 
 @pytest.mark.parametrize(
