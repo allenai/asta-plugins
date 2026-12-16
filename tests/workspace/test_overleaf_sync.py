@@ -768,6 +768,8 @@ def set_schedule(project, mode):
         record.pop("schedule", None)
     else:
         record["schedule"] = mode
+    record.pop("requires_asta", None)
+    record.update(sync.ov.pairing_stamp(mode))
     path.write_text(json.dumps(record, indent=2) + "\n")
     commit_all(project)
 
@@ -811,6 +813,46 @@ def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
     )
 
 
+def test_pull_changes_pairing_format_with_schedule(setup):
+    _, project = prepare(setup)
+    path = _record(project / "paper")
+
+    result = run(project, "pull", "--import-only")
+    assert result.exit_code == 0, result.output
+    record = json.loads(path.read_text())
+    assert record["schedule"] == "import"
+    assert record["format"] == 2
+    assert "requires_asta" not in record
+    commit_all(project)
+
+    result = run(project, "pull", "--schedule")
+    assert result.exit_code == 0, result.output
+    record = json.loads(path.read_text())
+    assert record["schedule"] is True
+    assert record["format"] == 1
+
+
+def test_direct_sync_refuses_unstamped_import_only_before_remote_access(
+    setup, github, monkeypatch
+):
+    _, project = prepare(setup)
+    path = _record(project / "paper")
+    record = json.loads(path.read_text())
+    record["schedule"] = "import"
+    path.write_text(json.dumps(record))
+    real_git = sync.ov.git
+
+    def local_git(*args, **kwargs):
+        assert args[0] not in {"ls-remote", "fetch", "push", "clone"}
+        return real_git(*args, **kwargs)
+
+    monkeypatch.setattr(sync.ov, "git", local_git)
+    result = invoke(project)
+    assert result.exit_code == 1, result.output
+    assert 'requires "format": 2' in result.output
+    assert not github["calls"]
+
+
 def test_import_only_opens_pr_to_record_empty_overleaf_commit(setup, github):
     seed, project = prepare(setup)
     import_only(project)
@@ -830,6 +872,7 @@ def test_import_only_opens_pr_to_record_empty_overleaf_commit(setup, github):
     pairing = json.loads(git(project, "show", f"origin/{branch}:{record}"))
     assert pairing["base"] == overleaf_head
     assert pairing["schedule"] == "import"
+    assert pairing["format"] == 2
 
 
 def test_stale_two_way_checkout_cannot_publish_after_switch_to_import(setup, github):
@@ -902,7 +945,7 @@ def test_open_sync_pr_retains_imported_base_when_mode_changes(
     if old_mode is not True:
         set_schedule(project, old_mode)
         git(project, "push", "origin", "HEAD:main")
-    if legacy:
+    if legacy and old_mode != "import":
         path = _record(project / "paper")
         pairing = json.loads(path.read_text())
         for key in sync.ov.format_stamp():
@@ -937,6 +980,7 @@ def test_open_sync_pr_retains_imported_base_when_mode_changes(
     )
     assert pairing.get("schedule", False) == new_mode
     assert type(pairing.get("schedule", False)) is type(new_mode)
+    assert pairing["format"] == sync.ov.pairing_stamp(new_mode)["format"]
     assert pairing["base"] == overleaf_head == git(seed, "rev-parse", "HEAD")
 
 
@@ -949,6 +993,8 @@ def test_mode_change_does_not_resolve_conflicting_base_edits(setup, github):
     path = _record(project / "paper")
     pairing = json.loads(path.read_text())
     pairing.update(base=git(seed, "rev-parse", "HEAD"), schedule="import")
+    pairing.pop("requires_asta", None)
+    pairing.update(sync.ov.pairing_stamp("import"))
     path.write_text(json.dumps(pairing, indent=2) + "\n")
     commit_all(project)
     git(project, "push", "origin", "HEAD:main")
@@ -2287,7 +2333,7 @@ def test_older_cli_stops_on_newer_sync_pr(setup, github, monkeypatch, hint, upgr
     pr = github["prs"][0]
     pr["body"] = pr["body"].replace(
         sync.FORMAT_LINE,
-        f"<!-- asta-overleaf-sync-format: {sync.ov.FORMAT + 1}{hint} -->",
+        f"<!-- asta-overleaf-sync-format: {sync.ov.IMPORT_FORMAT + 1}{hint} -->",
     )
     writes = github["writes"]
     body = pr["body"]
@@ -2520,7 +2566,7 @@ def test_relocated_or_ambiguous_pr_header_refuses_before_writes(
     assert invoke(project).exit_code == 0
     pr = github["prs"][0]
     body = header.format(
-        stamp=f"<!-- asta-overleaf-sync-format: {sync.ov.FORMAT + 1} requires-asta: 9.9.9 -->"
+        stamp=f"<!-- asta-overleaf-sync-format: {sync.ov.IMPORT_FORMAT + 1} requires-asta: 9.9.9 -->"
     )
     pr["body"] = body
     refs = git(project, "ls-remote", "origin")

@@ -38,7 +38,7 @@ CONFLICT_BODY = DEFAULT_BODY.replace("Nothing to do: this PR", "This PR")
 IMPORT_BODY = (
     MARKER
     + "\n"
-    + FORMAT_LINE
+    + f"<!-- asta-overleaf-sync-format: {ov.IMPORT_FORMAT} -->"
     + "\n\nCo-author edits from Overleaf, brought in by the Overleaf sync. "
     "Merge this PR to bring them into the workspace. This paper's sync imports "
     "only: it does not merge this PR or publish workspace changes back to Overleaf."
@@ -176,7 +176,12 @@ def check_stamp(value: str, where: str, *, comment: bool = False) -> None:
         if not fields or not re.fullmatch(r"[0-9]{1,9}", fields[0]):
             raise ValueError("invalid sync format")
         release = REQUIRES_ASTA.search(fields[1]) if len(fields) > 1 else None
-        ov.check_format(int(fields[0]), release[1] if release else None, where)
+        ov.check_format(
+            int(fields[0]),
+            release[1] if release else None,
+            where,
+            supported=ov.IMPORT_FORMAT if comment else ov.FORMAT,
+        )
     except ValueError:
         raise ov.malformed_format(where) from None
 
@@ -557,10 +562,15 @@ def resolve_schedule_conflict(work: Path, prefix: str) -> bool:
     expected_ours = {**base, "base": imported}
     base.pop("schedule", None)
     theirs.pop("schedule", None)
-    stamp = ov.format_stamp()
-    if ours not in (expected_ours, {**expected_ours, **stamp}) or theirs not in (
+    stamped_ours = {**expected_ours, **ov.pairing_stamp(base_schedule)}
+    stamped_default = {**base, **ov.pairing_stamp(default_schedule)}
+    if base_schedule == "import":
+        stamped_ours.pop("requires_asta", None)
+    if default_schedule == "import":
+        stamped_default.pop("requires_asta", None)
+    if ours not in (expected_ours, stamped_ours) or theirs not in (
         base,
-        {**base, **stamp},
+        stamped_default,
     ):
         return False
     ov.git("--literal-pathspecs", "checkout", "--theirs", "--", record, cwd=work)

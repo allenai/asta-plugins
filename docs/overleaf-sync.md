@@ -181,8 +181,7 @@ when the URL or base changes; unchanged configs retain their original bytes.
 An additive field must remain valid when an older runner changes either the URL
 or base without updating that field. If correctness requires older runners to
 recompute or invalidate it (for example, a cached tree derived from `base`),
-introducing the field requires a format bump. The config's `schedule` field is
-such an additive field: an older runner ignores it, and `sync --github-owner`
+introducing the field requires a format bump. The original boolean `schedule` field is additive. `sync --github-owner`
 treats a code-search hit only as a candidate until it has read the record itself.
 `FORMAT_RELEASE` names the first asta release that understands that format.
 A `schedule` of `"import"` turns on import-only sync: each run brings new
@@ -191,6 +190,11 @@ never publishes the default branch back to Overleaf, so it needs no branch
 protection; a person merges the PR. It is a string rather than a separate flag
 so that a release predating it, whose `sync --github-owner` reads only
 `"schedule": true`, skips the paper instead of syncing it both ways.
+Import-only pairings and their sync PRs use format 2. Format-aware older
+clients refuse those records on direct sync, even when they bypass discovery.
+`pull --import-only` stamps the pairing automatically. Changing the pairing
+back to two-way or manual sync writes format 1. Pause older runners before
+changing modes and upgrade them before resuming.
 An absent JSON `format` field is legacy state; an explicit `null` is malformed.
 Empty PR/lock stamps and unterminated PR stamps are malformed, not legacy state.
 PR/lock format numbers must contain one to nine ASCII decimal digits and be positive;
