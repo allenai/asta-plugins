@@ -34,6 +34,21 @@ DEFAULT_BODY = (
 )
 # A conflict line means a person has something to do.
 CONFLICT_BODY = DEFAULT_BODY.replace("Nothing to do: this PR", "This PR")
+# `"schedule": "import"` records: a person merges, and nothing goes back to Overleaf.
+IMPORT_BODY = (
+    MARKER
+    + "\n"
+    + FORMAT_LINE
+    + "\n\nCo-author edits from Overleaf, brought in by the Overleaf sync. "
+    "Merge this PR to bring them into the workspace. This paper's sync imports "
+    "only: it does not merge this PR or publish workspace changes back to Overleaf."
+)
+IMPORT_CONFLICT_BODY = IMPORT_BODY.replace("Merge this PR", "Resolve, then merge this PR")
+
+
+def import_only(config: dict) -> bool:
+    """Whether the pairing record limits sync to opening import PRs."""
+    return config.get("schedule") == "import"
 RECORD_MARKER = "<!-- asta-overleaf-record-not-used -->"
 # Replaces RECORD_MARKER once the record counts again, so a later fallback posts anew.
 RECORD_RESOLVED_MARKER = "<!-- asta-overleaf-record-used-again -->"
@@ -449,8 +464,13 @@ def conflict_files(root: Path, prefix: str):
     )
 
 
-def reset_status(root: Path, repo: str, pr: dict, notice="", line=""):
-    body = CONFLICT_BODY + f"\n\n{line}" if line else DEFAULT_BODY
+def reset_status(
+    root: Path, repo: str, pr: dict, notice="", line="", *, importing=False
+):
+    if importing:
+        body = IMPORT_CONFLICT_BODY + f"\n\n{line}" if line else IMPORT_BODY
+    else:
+        body = CONFLICT_BODY + f"\n\n{line}" if line else DEFAULT_BODY
     body = with_notice(body, notice or record_notice(pr["body"]))
     if pr["body"] != body:
         gh(
@@ -761,6 +781,29 @@ def already_synced(root: Path, config: dict, prefix: str, branch: str) -> bool:
     return default_ref == f"refs/heads/{default.get('name')}"
 
 
+def close_attention(root: Path, repo: str, project_id: str):
+    """Close the repo-visible failure notice once a run finishes cleanly."""
+    issues = gh(
+        root,
+        "api",
+        f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100",
+    )
+    for issue in issues:
+        if issue[
+            "title"
+        ] == f"Overleaf sync needs attention ({project_id})" and MARKER in (
+            issue.get("body") or ""
+        ):
+            gh(
+                root,
+                "api",
+                f"repos/{repo}/issues/{issue['number']}",
+                "--method",
+                "PATCH",
+                payload={"state": "closed"},
+            )
+
+
 def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
     root, paper, prefix = ov.resolve(project, directory)
     # resolve() currently guarantees this; keep the write boundary explicit here.
@@ -772,11 +815,13 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
             "Import and commit the paper with overleaf pull before scheduling sync."
         )
     project_id = ov.validate_url(config["url"]).rsplit("/", 1)[1]
+    importing = import_only(config)
     lock_ref = f"refs/asta/overleaf-sync-lock/{project_id}"
     # Read origin first so a refused Git login fails before any slower GitHub calls.
     held = ov.git("ls-remote", "--refs", "origin", lock_ref, cwd=root)
     branch = f"asta/overleaf-sync/{project_id}"
-    if not held and already_synced(root, config, prefix, branch):
+    # Publication state says nothing about unimported edits in import-only mode.
+    if not importing and not held and already_synced(root, config, prefix, branch):
         message = "Overleaf already matches the committed paper."
         click.echo(message)
         return COMPLETE, message
@@ -1032,7 +1077,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             f"repos/{repo}/pulls",
                             payload={
                                 "title": "Sync Overleaf paper",
-                                "body": with_notice(DEFAULT_BODY, notice),
+                                "body": with_notice(
+                                    IMPORT_BODY if importing else DEFAULT_BODY,
+                                    notice,
+                                ),
                                 "head": branch,
                                 "base": default_name,
                             },
@@ -1070,8 +1118,23 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         )
                     # New edits or a refreshed base always need their own checks and
                     # a later quiet run; never merge a just-created/updated head.
+                    if importing:
+                        reset_status(root, repo, pr, notice, importing=importing)
+                        verb = (
+                            "Opened"
+                            if opened
+                            else "Updated"
+                            if changed or head != old_head
+                            else "Waiting on"
+                        )
+                        message = (
+                            f"{verb} {pr['url']}; a person merges it to bring in "
+                            "the Overleaf edits. Nothing is published to Overleaf."
+                        )
+                        click.echo(message)
+                        return PERSON, message
                     if changed or head != old_head:
-                        reset_status(root, repo, pr, notice)
+                        reset_status(root, repo, pr, notice, importing=importing)
                         message = (
                             f"{'Opened' if opened else 'Updated'} {pr['url']}; "
                             "waiting for checks and a run with no new Overleaf edits."
@@ -1096,7 +1159,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         or not checks_pass(pr)
                     ):
                         # GitHub's merge box already shows why; keep the body quiet.
-                        reset_status(root, repo, pr, notice)
+                        reset_status(root, repo, pr, notice, importing=importing)
                         message = f"Waiting on {pr['url']}: {waiting_message(pr, head)}"
                         click.echo(message)
                         action = person_action(pr, head)
@@ -1119,7 +1182,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     )
                     ov.require_expected_tip(work, tip, f"refs/heads/{default_name}")
                     # A merged sync PR must not still show a resolved conflict.
-                    reset_status(root, repo, pr, notice)
+                    reset_status(root, repo, pr, notice, importing=importing)
                     with tempfile.NamedTemporaryFile(mode="w", suffix=".md") as body:
                         body.write("\n".join(sorted(trailers)) + "\n")
                         body.flush()
@@ -1144,6 +1207,11 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     ov.git("fetch", "origin", default_name, cwd=work)
                     tip = ov.git("rev-parse", "FETCH_HEAD", cwd=work)
                     ov.git("checkout", "--detach", tip, cwd=work)
+                if importing:
+                    close_attention(root, repo, project_id)
+                    message = "No new Overleaf edits to import."
+                    click.echo(message)
+                    return COMPLETE, message
                 click.get_current_context().invoke(
                     ov.publish,
                     project=work,
@@ -1152,25 +1220,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     expected_commit=tip,
                     record_noop=True,
                 )
-                issues = gh(
-                    root,
-                    "api",
-                    f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100",
-                )
-                for issue in issues:
-                    if issue[
-                        "title"
-                    ] == f"Overleaf sync needs attention ({project_id})" and MARKER in (
-                        issue.get("body") or ""
-                    ):
-                        gh(
-                            root,
-                            "api",
-                            f"repos/{repo}/issues/{issue['number']}",
-                            "--method",
-                            "PATCH",
-                            payload={"state": "closed"},
-                        )
+                close_attention(root, repo, project_id)
                 click.echo("Overleaf sync complete.")
                 return COMPLETE, "Overleaf sync complete."
         except ov.FormatError:
@@ -1181,7 +1231,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 target = None if isinstance(exc, BuildConfigError) else pr
                 if target and isinstance(exc, ConflictError):
                     line = conflict_line(root, repo, exc.commits)
-                    reset_status(root, repo, target, notice, line)
+                    reset_status(root, repo, target, notice, line, importing=importing)
                 else:
                     report(root, repo, project_id, exc.format_message(), target, notice)
             except ov.SyncError:

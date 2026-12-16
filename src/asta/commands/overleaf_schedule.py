@@ -16,9 +16,14 @@ from . import overleaf as ov
 
 
 def scheduled(record: bytes | None) -> bool:
-    """Whether a committed pairing record sets `"schedule": true`."""
+    """Whether a committed pairing record sets `"schedule": true` or `"import"`.
+
+    Import-only papers use a string, not a separate flag, so a release that
+    predates import-only mode skips them instead of publishing back to Overleaf.
+    """
     try:
-        return record is not None and json.loads(record).get("schedule") is True
+        value = record is not None and json.loads(record).get("schedule")
+        return value is True or value == "import"
     except (ValueError, AttributeError):
         return False
 
