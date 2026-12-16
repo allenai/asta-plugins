@@ -251,14 +251,15 @@ def sparse_workspace(root: Path, *paths: str) -> None:
         for name in (".gitattributes", ".gitignore"):
             patterns.append(pattern((Path(parent) / name).as_posix()))
     patterns.extend(map(pattern, paths))
-    git(
-        "sparse-checkout",
-        "set",
-        "--no-cone",
-        "--stdin",
-        cwd=root,
-        input=os.fsencode("\n".join(patterns) + "\n"),
+    # Configure the fresh clone before checkout, including on Git 2.29 where
+    # sparse-checkout set does not take a --no-cone option.
+    git("config", "core.sparseCheckout", "true", cwd=root)
+    git("config", "core.sparseCheckoutCone", "false", cwd=root)
+    sparse_file = root / git(
+        "rev-parse", "--git-path", "info/sparse-checkout", cwd=root
     )
+    sparse_file.parent.mkdir(parents=True, exist_ok=True)
+    sparse_file.write_bytes(os.fsencode("\n".join(patterns) + "\n"))
 
 
 def publish_message(reviewed: str) -> str:
