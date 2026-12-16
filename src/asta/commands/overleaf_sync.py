@@ -675,31 +675,6 @@ def owned_branch(work: Path, tip: str, old_head: str, prefix: str) -> bool:
     return all(ov.in_pair(name, prefix) for name in changed.splitlines())
 
 
-def clone_reference_options(root: Path) -> list[str]:
-    """Borrow objects only from an independent, complete local object store."""
-    reference = (root / ov.git("rev-parse", "--git-common-dir", cwd=root)).resolve()
-    # Shallow/grafted stores cannot be references. Promisor objects may be absent,
-    # and alternates can hide an incomplete store further along the chain.
-    if any(
-        (reference / name).exists()
-        for name in ("shallow", "info/grafts", "objects/info/alternates")
-    ) or any((reference / "objects/pack").glob("*.promisor")):
-        return []
-    try:
-        ov.git(
-            "config",
-            "--get-regexp",
-            r"^(extensions\.partialclone|remote\..*\.promisor)$",
-            cwd=root,
-        )
-    except ov.GitCommandError as exc:
-        if exc.returncode == 1:  # No partial-clone configuration exists.
-            return ["--reference-if-able", str(reference), "--dissociate"]
-    # Configured partial clones need not have any .promisor packs yet. An
-    # unreadable configuration is also no reason to risk the optimization.
-    return []
-
-
 def already_synced(root: Path, config: dict, prefix: str, branch: str) -> bool:
     """True only when nothing can need syncing, without cloning either remote.
 
@@ -912,29 +887,42 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
         try:
             pr = sync_pr(root, repo, branch, default_name)
             origin = ov.git("remote", "get-url", "origin", cwd=root)
-            clone_options = clone_reference_options(root)
             with tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp) / "workspace"
-                # Borrow local objects so only commits missing here cross the network.
-                ov.git(
-                    "clone",
-                    "--no-checkout",
-                    *clone_options,
-                    "--",
-                    origin,
-                    str(work),
-                    cwd=root,
-                )
+                ov.clone_workspace(origin, work, branch=default_name)
+                ov.sparse_workspace(work, prefix.rstrip("/"), ov.record_of(prefix))
                 # Preserve identity without copying credential configuration.
                 for key, value in identity.items():
                     ov.git("config", key, value, cwd=work)
                 tip = ov.git("rev-parse", f"origin/{default_name}", cwd=work)
+                ov.git("checkout", "--detach", tip, cwd=work)
+                default_config = ov.load_config(work / prefix)
+                if not default_config or default_config["url"] != config["url"]:
+                    raise ov.SyncError(
+                        "The default branch changed the linked Overleaf project; update this checkout and retry."
+                    )
+                if importing != import_only(default_config):
+                    raise ov.SyncError(
+                        "The default branch changed the Overleaf sync mode; update this checkout and retry."
+                    )
                 old = ov.git(
                     "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=root
                 ).split()
                 old_head = old[0] if old else ""
                 if pr and old_head != pr["headRefOid"]:
                     raise ov.SyncError("Sync branch changed while reading it; retry.")
+                if old_head:
+                    ov.git(
+                        "fetch",
+                        "--no-tags",
+                        "origin",
+                        f"refs/heads/{branch}",
+                        cwd=work,
+                    )
+                    if ov.git("rev-parse", "FETCH_HEAD", cwd=work) != old_head:
+                        raise ov.SyncError(
+                            "Sync branch changed while reading it; retry."
+                        )
                 # A branch pushed before PR creation is replaceable; anything else
                 # on the reserved name may be someone's work.
                 if (
@@ -952,9 +940,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         f"repos/{repo}/issues/{pr['number']}/labels",
                         payload={"labels": [LABEL]},
                     )
-                ov.git("checkout", "--detach", (old_head if pr else tip), cwd=work)
                 # Never merge or commit files outside the linked paper directory.
                 if old_head and pr:
+                    ov.git("checkout", "--detach", old_head, cwd=work)
                     ancestor = ov.git("merge-base", tip, old_head, cwd=work)
                     outside = ov.git(
                         "diff", "--name-only", ancestor, old_head, cwd=work
@@ -965,8 +953,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         )
                     # Unrelated default-branch work does not invalidate this head's
                     # checks. Refresh only changed paper or GitHub's required base.
-                    if ov.tree(work, ancestor, prefix) != ov.tree(
-                        work, tip, prefix
+                    if any(
+                        ov.tree(work, ancestor, path) != ov.tree(work, tip, path)
+                        for path in (prefix, ov.record_of(prefix))
                     ) or pr["mergeStateStatus"] in {"BEHIND", "DIRTY"}:
                         merge = subprocess.run(
                             ["git", "merge", "--no-commit", "--no-ff", tip],
@@ -999,6 +988,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 if before.get("url") != config["url"]:
                     raise ov.SyncError(
                         "The default branch changed the linked Overleaf project; update this checkout and retry."
+                    )
+                if importing != import_only(before):
+                    raise ov.SyncError(
+                        "The sync branch changed the Overleaf sync mode; reconcile it with the default branch."
                     )
                 marked = conflict_files(work, prefix)
                 if marked:
@@ -1038,7 +1031,11 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 changed = bool(
                     ov.git("status", "--porcelain", "--", prefix, record, cwd=work)
                 )
-                if changed and only_recorded_base_changed(work, prefix, before, after):
+                if (
+                    changed
+                    and not importing
+                    and only_recorded_base_changed(work, prefix, before, after)
+                ):
                     ov.git("restore", "--", record, cwd=work)
                     changed = False
                 if changed:
@@ -1172,9 +1169,6 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         return WAITING, f"{pr['url']}: {observed_state(pr, head)}"
                     # Derive squash credits from Overleaf's Git authors across the
                     # entire imported range, never from workspace commit bodies.
-                    default_config = json.loads(
-                        ov.git("show", f"{tip}:{ov.record_of(prefix)}", cwd=work)
-                    )
                     authors = credits(work, default_config, after["base"], prefix)
                     trailers = {f"Co-authored-by: {author}" for author in authors}
                     # Re-check the exact head being merged, independent of the
@@ -1211,6 +1205,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     ov.git("fetch", "origin", default_name, cwd=work)
                     tip = ov.git("rev-parse", "FETCH_HEAD", cwd=work)
                     ov.git("checkout", "--detach", tip, cwd=work)
+                    if import_only(ov.load_config(work / prefix)):
+                        raise ov.SyncError(
+                            "The default branch switched to import-only; retry without publishing."
+                        )
                 if importing:
                     close_attention(root, repo, project_id)
                     message = "No new Overleaf edits to import."

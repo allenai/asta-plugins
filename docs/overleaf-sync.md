@@ -356,8 +356,12 @@ workflow; a refused remote Git probe returns immediately, including a missing
 Overleaf login on a project with no published record. On the first unchanged
 sync without a record, the full workflow best-effort writes the sync point to
 origin so later runs can take the shortcut. A manual no-op `publish` writes
-nothing. Workspace clones reuse local objects only from complete checkouts;
-shallow, grafted, partial and alternate-backed checkouts use a regular clone.
+nothing. Scheduled discovery checks out the pairing records. The temporary
+sync checkout contains the selected paper, its pairing record and the
+applicable Git ignore and attribute files. It fetches the history of the
+default branch and any existing sync branch, downloading file contents as
+needed when the server supports partial clone. Git falls back to transferring
+the full objects for those branches when the server does not support filtering.
 
 ## Sync limitations
 

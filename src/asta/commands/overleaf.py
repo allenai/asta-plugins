@@ -215,6 +215,52 @@ def git(*args: str, **kwargs) -> str:
     return os.fsdecode(git_bytes(*args, **kwargs)).rstrip("\n")
 
 
+def clone_workspace(url: str, dest: Path, *, branch: str | None = None) -> None:
+    branch_options = ["--branch", branch] if branch is not None else []
+    git(
+        "clone",
+        "--quiet",
+        "--no-local",
+        "--no-checkout",
+        "--filter=blob:none",
+        "--single-branch",
+        "--no-tags",
+        *branch_options,
+        "--",
+        url,
+        str(dest),
+        cwd=dest.parent,
+    )
+
+
+def sparse_workspace(root: Path, *paths: str) -> None:
+    """Materialize literal paths, including ancestor metadata used by Git."""
+
+    def pattern(path: str) -> str:
+        return "/" + re.sub(r"([\\*?\[\] ])", r"\\\1", path)
+
+    parents = sorted(
+        {parent.as_posix() for path in paths for parent in Path(path).parents}
+    )
+    patterns = []
+    for parent in parents:
+        if parent != ".":
+            # A file or symlink at an ancestor must remain visible to path checks.
+            patterns.extend((pattern(parent), f"!{pattern(parent)}/*"))
+    for parent in parents:
+        for name in (".gitattributes", ".gitignore"):
+            patterns.append(pattern((Path(parent) / name).as_posix()))
+    patterns.extend(map(pattern, paths))
+    git(
+        "sparse-checkout",
+        "set",
+        "--no-cone",
+        "--stdin",
+        cwd=root,
+        input=os.fsencode("\n".join(patterns) + "\n"),
+    )
+
+
 def publish_message(reviewed: str) -> str:
     return f"Publish workspace commit {reviewed}"
 

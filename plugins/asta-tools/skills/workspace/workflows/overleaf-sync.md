@@ -61,7 +61,7 @@ Say more only when it applies or the owner asks: step 2's prerequisites (a
 premium plan for Git integration, a collaborator slot) when the access check
 fails; that a direct push to `main` is refused, theirs included, when they ask
 or one is refused (`GH013`); and, if the PR-only rule is missing, that you'll
-pair with `--no-schedule` so that no runner syncs it unattended.
+pair with `--import-only` so co-author edits arrive in a PR for them to merge.
 
 When the owner asks about a setting, or to leave one out, send only its
 "Without it" text, followed by "Turn it off anyway?" when they asked to leave
@@ -133,14 +133,14 @@ is an Editor, not a Viewer or Reviewer.
 
 ## 3. How the sync merges its PRs
 
-The sync squash-merges its own PRs, so it needs squash merges allowed, one of
+Two-way sync squash-merges its own PRs, so it needs squash merges allowed, one of
 repo setup's managed settings, which step 1 checks. If the owner turned them
 off, the sync posts its notice and waits for them to merge each sync PR.
 
 Give the workspace its checks: the sync merges its PR only after at least one
 check passes. In a repository with no checks, each sync PR waits for a person
-to merge it, and `main` lags Overleaf until they do. Missing checks never
-justify bypassing the PR-only prerequisite in step 5.
+to merge it, and `main` lags Overleaf until they do. Import-only sync always
+leaves the PR for a person to merge.
 
 ## 4. Told, not applied
 
@@ -160,12 +160,19 @@ On a branch with a clean, committed paper, run
 `asta workspace overleaf pull https://git.overleaf.com/<project-id>` with your
 own Overleaf credential. Commit the imported paper and the `.asta/overleaf` record it
 writes together, open a PR and merge it. One Overleaf project pairs with one
-repository. The record turns on scheduled sync (`--no-schedule` keeps the paper
-manual), so once the PR merges, a runner that can reach the repository syncs it
-on its next run, with no request to the runner's operator. Where none does, run
-the sync yourself as [Overleaf sync](overleaf-sync-command.md#schedule-sync)
-describes. A scheduled GitHub workflow is an option only when its sync account
-is invited to that one project and `main` accepts changes only through PRs.
+repository. Choose the scheduling mode when pairing:
+
+- Use the default two-way sync when `main` requires PRs. The runner can merge
+  checked sync PRs and publish the resulting paper back to Overleaf.
+- Pass `--import-only` when `main` allows direct pushes or the owner wants
+  Overleaf changes only. The runner opens or updates a PR for a person to
+  merge. This mode needs no branch protection and never writes to Overleaf.
+- Pass `--no-schedule` to keep the paper manual.
+
+After the pairing PR merges, a hosted runner can pick up the paper on its next
+run. Where none can reach the repository, run the sync yourself or configure a
+scheduled GitHub workflow as [Overleaf sync](overleaf-sync-command.md#schedule-sync)
+describes. Invite that workflow's sync account to the Overleaf project.
 
 Once the pairing PR merges, send only: "Your paper is paired with Overleaf:
 <PR link>." With no sync account, add "Ask me to sync it after co-authors edit

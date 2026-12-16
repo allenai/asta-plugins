@@ -520,9 +520,8 @@ def test_full_sync_clones_from_varied_local_object_stores(
     assert result.exit_code == 0, result.output
     assert len(github["prs"]) == 1
     assert len(clones) == 1
-    assert ("--reference-if-able" in clones[0]) == (
-        checkout in {"ordinary", "worktree"}
-    )
+    assert "--filter=blob:none" in clones[0]
+    assert "--single-branch" in clones[0]
     head = github["prs"][0]["headRefOid"]
     origin = project.parent / "workspace.git"
     assert git(origin, "show", f"{head}:paper/main.tex") == "new coauthor edit"
@@ -790,6 +789,24 @@ def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
     assert not git(
         project, "ls-remote", "origin", "refs/asta/overleaf-sync-lock/1234567"
     )
+
+
+def test_stale_two_way_checkout_cannot_publish_after_switch_to_import(setup, github):
+    seed, project = prepare(setup)
+    (project / "paper/main.tex").write_text("workspace-only change\n")
+    commit_all(project)
+    git(project, "push", "origin", "HEAD:main")
+    stale = git(project, "rev-parse", "HEAD")
+    import_only(project)
+    git(project, "checkout", "--detach", stale)
+    overleaf = git(seed, "rev-parse", "HEAD")
+
+    result = invoke(project)
+
+    assert result.exit_code == 1, result.output
+    assert "changed the Overleaf sync mode" in result.output
+    assert git(seed, "rev-parse", "HEAD") == overleaf
+    assert not github["prs"] and not github["merges"]
 
 
 def test_resolved_conflict_line_is_removed_before_merge(setup, github):

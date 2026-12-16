@@ -3,6 +3,7 @@
 import base64
 import importlib
 import json
+import os
 import subprocess
 
 import pytest
@@ -272,21 +273,50 @@ def test_clone_failure_is_that_repos_failure(setup, monkeypatch):
     assert "Sync failed for: o/missing, o/crash." in result.output
 
 
-def test_scheduled_uses_environment_identity_in_a_fresh_clone(
-    setup, github, monkeypatch
-):
+def test_scheduled_sync_uses_sparse_partial_clones(setup, github, monkeypatch):
     seed, project = setup
     assert run(project, "pull", URL, "--schedule").exit_code == 0
+    (project / "large.bin").write_bytes(os.urandom(1024 * 1024))
     commit_all(project)
+    blob = git(project, "rev-parse", "HEAD:large.bin")
     git(project, "push", "origin", "main")
+    git(project.parent / "workspace.git", "config", "uploadpack.allowFilter", "true")
     overleaf_edit(seed, "main.tex", "co-author edit\n")
     monkeypatch.setattr(schedule, "owner_repos", lambda name: [("o/paper", None)])
     github_points_at(monkeypatch, project.parent, {"o/paper": "workspace.git"})
-    # The real clone runs; no user.* configuration: the runner supplies GIT_AUTHOR_*/GIT_COMMITTER_*.
+
+    def verify_checkout(root, *, paper_present):
+        assert (root / "paper/main.tex").exists() is paper_present
+        assert record(root)["schedule"] is True
+        assert not (root / "large.bin").exists()
+        assert f"?{blob}" in git(
+            root, "rev-list", "--objects", "--all", "--missing=print"
+        )
+
+    sync_workspace = sync_module.sync_workspace
+    pull_into = sync_module.pull_into
+    observed = []
+
+    def check_discovery(root, directory):
+        verify_checkout(root, paper_present=False)
+        observed.append("discovery")
+        return sync_workspace(root, directory)
+
+    def check_import(root, directory):
+        verify_checkout(root, paper_present=True)
+        observed.append("import")
+        return pull_into(root, directory)
+
+    monkeypatch.setattr(sync_module, "sync_workspace", check_discovery)
+    monkeypatch.setattr(sync_module, "pull_into", check_import)
     result = run(project, "sync", "--github-owner", "o")
     assert result.exit_code == 0, result.output
     assert len(github["prs"]) == 1
     assert "waiting for checks" in result.output
+    result = run(project, "sync", "--github-owner", "o")
+    assert result.exit_code == 0, result.output
+    assert len(github["prs"]) == 1
+    assert observed == ["discovery", "import", "discovery", "import"]
 
 
 @pytest.mark.parametrize(

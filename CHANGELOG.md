@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Scheduled Overleaf sync can import co-author edits into a human-merged PR
+  without publishing back to Overleaf. Temporary sync checkouts use partial
+  clone and materialize only the files needed for the selected paper.
+
 - A workspace's `make check` now fails when the evidence filter reports an
   `.ev` span with an unknown key or no quote. These diagnostics were printed
   during the render but did not fail the check.
