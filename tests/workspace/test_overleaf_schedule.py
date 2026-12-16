@@ -78,9 +78,47 @@ def test_pull_import_only_sets_import_schedule(setup):
     assert record(project)["schedule"] == "import"
     assert run(project, "pull", URL, "--schedule").exit_code == 0
     assert record(project)["schedule"] is True
+
+
+@pytest.mark.parametrize("option", ["--schedule", "--no-schedule"])
+def test_pull_rejects_conflicting_schedule_flags(setup, option):
+    _, project = setup
+    result = run(project, "pull", URL, "--import-only", option)
+    assert result.exit_code == 2, result.output
+    assert "--import-only cannot be combined" in result.output
+    assert not (project / ".asta/overleaf/paper.json").exists()
+
+
+def test_sparse_checkout_keeps_literal_paths_and_ancestor_metadata(setup, tmp_path):
+    _, project = setup
+    paper = "nested folder/paper [draft]"
+    case = {
+        f"{paper}/main.tex": "main",
+        f"{paper}/sub/notes.tex": "notes",
+        ".gitignore": "*.log",
+        ".gitattributes": "*.tex text",
+        "nested folder/.gitignore": "*.aux",
+        "nested folder/.gitattributes": "*.tex text",
+        ".asta/overleaf/paper.json": "{}",
+    }
+    omitted = ["nested folder/paper d/main.tex", "nested folder/sibling.txt"]
+    for name, contents in (case | dict.fromkeys(omitted, "other")).items():
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents)
     commit_all(project)
-    result = run(project, "pull", URL, "--import-only", "--no-schedule")
-    assert result.exit_code != 0
+    dest = tmp_path / "sparse"
+    ov.clone_workspace(str(project), dest)
+    ov.sparse_workspace(dest, f"{paper}/", f"{paper}/sub", ".asta/overleaf/paper.json/")
+    git(dest, "checkout", "main")
+    assert {name: (dest / name).read_text() for name in case} == case
+    assert all(not (dest / name).exists() for name in omitted)
+
+
+@pytest.mark.parametrize("separator", ["\r", "\n"])
+def test_sparse_checkout_rejects_line_breaks(tmp_path, separator):
+    with pytest.raises(ov.SyncError, match="carriage returns or newlines"):
+        ov.sparse_workspace(tmp_path, f"paper{separator}other")
 
 
 def test_pull_without_flag_keeps_schedule(setup):

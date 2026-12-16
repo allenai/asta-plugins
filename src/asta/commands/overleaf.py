@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic as _sync_monotonic
 from time import sleep as _sync_sleep
+from typing import Literal
 from uuid import uuid4
 
 import click
@@ -215,7 +216,9 @@ def git(*args: str, **kwargs) -> str:
     return os.fsdecode(git_bytes(*args, **kwargs)).rstrip("\n")
 
 
-def clone_workspace(url: str, dest: Path, *, branch: str | None = None) -> None:
+def clone_workspace(
+    url: str, dest: Path, *, branch: str | None = None, cwd: Path | None = None
+) -> None:
     branch_options = ["--branch", branch] if branch is not None else []
     git(
         "clone",
@@ -229,12 +232,19 @@ def clone_workspace(url: str, dest: Path, *, branch: str | None = None) -> None:
         "--",
         url,
         str(dest),
-        cwd=dest.parent,
+        cwd=dest.parent if cwd is None else cwd,
     )
 
 
 def sparse_workspace(root: Path, *paths: str) -> None:
     """Materialize literal paths, including ancestor metadata used by Git."""
+
+    paths = tuple(path.rstrip("/") for path in paths)
+    if any("\r" in path or "\n" in path for path in paths):
+        raise SyncError(
+            "Sparse checkout paths cannot contain carriage returns or newlines.",
+            recovery="paper-directory",
+        )
 
     def pattern(path: str) -> str:
         return "/" + re.sub(r"([\\*?\[\] ])", r"\\\1", path)
@@ -244,7 +254,9 @@ def sparse_workspace(root: Path, *paths: str) -> None:
     )
     patterns = []
     for parent in parents:
-        if parent != ".":
+        if parent != "." and not any(
+            parent == path or parent.startswith(f"{path}/") for path in paths
+        ):
             # A file or symlink at an ancestor must remain visible to path checks.
             patterns.extend((pattern(parent), f"!{pattern(parent)}/*"))
     for parent in parents:
@@ -821,7 +833,7 @@ def load_config(paper: Path) -> dict:
 
 
 def save_config(
-    paper: Path, url: str, base: str, schedule: bool | str | None = None
+    paper: Path, url: str, base: str, schedule: bool | Literal["import"] | None = None
 ) -> None:
     path = record_path(paper)
     if path.is_symlink():
@@ -1332,14 +1344,14 @@ def pull(
     url: str | None,
     directory: str | None,
     project: Path,
-    schedule: bool | str | None = None,
+    schedule: bool | Literal["import"] | None = None,
     import_only: bool = False,
 ) -> None:
     """Copy the Overleaf project into the paper directory and record its commit."""
     if import_only:
-        if schedule is False:
+        if schedule is not None:
             raise click.UsageError(
-                "--import-only cannot be combined with --no-schedule."
+                "--import-only cannot be combined with --schedule or --no-schedule."
             )
         schedule = "import"
     root, paper, prefix = resolve(project, paired_directory(project, directory))

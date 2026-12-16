@@ -518,6 +518,54 @@ def conflict_message(
     )
 
 
+def resolve_schedule_conflict(work: Path, prefix: str) -> bool:
+    """Resolve a sync-base update overlapping a default-branch mode change."""
+    record = ov.record_of(prefix)
+    unmerged = ov.git_bytes(
+        "--literal-pathspecs", "ls-files", "--unmerged", "-z", "--", record, cwd=work
+    )
+    entries = [
+        entry.split(b"\t", 1)[0].split() for entry in unmerged.split(b"\0") if entry
+    ]
+    if [(mode, stage) for mode, _, stage in entries] != [
+        (b"100644", b"1"),
+        (b"100644", b"2"),
+        (b"100644", b"3"),
+    ]:
+        return False
+    try:
+        base, ours, theirs = (
+            json.loads(ov.git_bytes("cat-file", "blob", oid.decode(), cwd=work))
+            for _, oid, _ in entries
+        )
+    except ValueError:
+        return False
+    if not all(isinstance(config, dict) for config in (base, ours, theirs)):
+        return False
+    imported = ours.get("base")
+    if not isinstance(imported, str) or not ov.SHA.fullmatch(imported):
+        return False
+    if base.get("schedule", False) == theirs.get("schedule", False):
+        return False
+
+    # Apart from a format stamp, each side must have updated only its own field.
+    expected_ours = {**base, "base": imported}
+    base.pop("schedule", None)
+    theirs.pop("schedule", None)
+    stamp = ov.format_stamp()
+    if ours not in (expected_ours, {**expected_ours, **stamp}) or theirs not in (
+        base,
+        {**base, **stamp},
+    ):
+        return False
+    ov.git("--literal-pathspecs", "checkout", "--theirs", "--", record, cwd=work)
+    paper = work / prefix
+    config = ov.load_config(paper)
+    ov.save_config(paper, config["url"], imported)
+    ov.git("--literal-pathspecs", "add", "--", record, cwd=work)
+    return True
+
+
 def conflict_line(root: Path, repo: str, commits: list[str]) -> str:
     changes = []
     for sha in commits:
@@ -889,8 +937,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
             origin = ov.git("remote", "get-url", "origin", cwd=root)
             with tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp) / "workspace"
-                ov.clone_workspace(origin, work, branch=default_name)
-                ov.sparse_workspace(work, prefix.rstrip("/"), ov.record_of(prefix))
+                ov.clone_workspace(origin, work, branch=default_name, cwd=root)
+                record = ov.record_of(prefix)
+                ov.sparse_workspace(work, prefix, record)
                 # Preserve identity without copying credential configuration.
                 for key, value in identity.items():
                     ov.git("config", key, value, cwd=work)
@@ -952,10 +1001,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             "Sync branch changes files outside the paper; resolve it manually."
                         )
                     # Unrelated default-branch work does not invalidate this head's
-                    # checks. Refresh only changed paper or GitHub's required base.
+                    # checks. Refresh for paper or pairing changes, or a required base.
                     if any(
                         ov.tree(work, ancestor, path) != ov.tree(work, tip, path)
-                        for path in (prefix, ov.record_of(prefix))
+                        for path in (prefix, record)
                     ) or pr["mergeStateStatus"] in {"BEHIND", "DIRTY"}:
                         merge = subprocess.run(
                             ["git", "merge", "--no-commit", "--no-ff", tip],
@@ -965,14 +1014,17 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             **ov.no_terminal(),
                         )
                         if merge.returncode:
-                            paths = ov.git(
-                                "diff", "--name-only", "--diff-filter=U", cwd=work
-                            ).splitlines()
+                            paths = changed_paths(work, "--diff-filter=U")
+                            if not paths:
+                                raise ov.SyncError(
+                                    "Could not merge the workspace base; check Git merge configuration and retry."
+                                )
+                            if record in paths and resolve_schedule_conflict(
+                                work, prefix
+                            ):
+                                paths.remove(record)
                             if paths:
                                 raise conflict_message(work, tip, paths, pr["url"])
-                            raise ov.SyncError(
-                                "Could not merge the workspace base; check Git merge configuration and retry."
-                            )
                         if (work / ".git/MERGE_HEAD").exists():
                             ov.git(
                                 "commit",
@@ -1027,7 +1079,6 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     )
                     pr["body"] = body
                 after = ov.load_config(work / prefix)
-                record = ov.record_of(prefix)
                 changed = bool(
                     ov.git("status", "--porcelain", "--", prefix, record, cwd=work)
                 )
@@ -1051,7 +1102,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 head = ov.git("rev-parse", "HEAD", cwd=work)
                 differs = any(
                     ov.tree(work, tip, path) != ov.tree(work, head, path)
-                    for path in (prefix, ov.record_of(prefix))
+                    for path in (prefix, record)
                 )
                 if differs or pr:
                     final_paths = changed_paths(
