@@ -751,6 +751,47 @@ def test_conflict_is_left_in_pr_and_never_merged(setup, github):
     )
 
 
+def import_only(project):
+    path = project / ".asta/overleaf/paper.json"
+    record = json.loads(path.read_text())
+    record["schedule"] = "import"
+    path.write_text(json.dumps(record, indent=2) + "\n")
+    commit_all(project)
+    git(project, "push", "origin", "HEAD:main")
+
+
+def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
+    seed, project = prepare(setup)
+    import_only(project)
+    overleaf_head = git(seed, "rev-parse", "HEAD")
+    # A workspace edit on main must not reach Overleaf in import-only mode.
+    (project / "paper/notes.tex").write_text("workspace only\n")
+    commit_all(project)
+    git(project, "push", "origin", "HEAD:main")
+    result = invoke(project)
+    assert result.exit_code == 0, result.output
+    assert "No new Overleaf edits to import." in result.output
+    assert not github["prs"] and not github["merges"]
+    assert git(seed, "rev-parse", "HEAD") == overleaf_head
+
+    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
+    overleaf_head = git(seed, "rev-parse", "HEAD")
+    result = invoke(project)
+    assert result.exit_code == 0, result.output
+    assert len(github["prs"]) == 1
+    assert github["prs"][0]["body"].startswith(sync.IMPORT_BODY)
+    assert "a person merges it" in result.output
+    # A quiet rerun with the PR open still leaves the merge to a person.
+    result = invoke(project)
+    assert result.exit_code == 0, result.output
+    assert "a person merges it" in result.output
+    assert not github["merges"]
+    assert git(seed, "rev-parse", "HEAD") == overleaf_head
+    assert not git(
+        project, "ls-remote", "origin", "refs/asta/overleaf-sync-lock/1234567"
+    )
+
+
 def test_resolved_conflict_line_is_removed_before_merge(setup, github):
     seed, project = prepare(setup)
     (project / "paper/main.tex").write_text("workspace edit\n")

@@ -26,9 +26,17 @@ def record(project, directory="paper"):
     return json.loads((project / f".asta/overleaf/{directory}.json").read_text())
 
 
-def test_scheduled_reads_only_true():
+def test_scheduled_reads_only_true_or_import():
     assert schedule.scheduled(b'{"schedule": true}')
-    for raw in (None, b"{}", b'{"schedule": "daily"}', b"[]", b"not json"):
+    assert schedule.scheduled(b'{"schedule": "import"}')
+    for raw in (
+        None,
+        b"{}",
+        b'{"schedule": "daily"}',
+        b'{"schedule": 1}',
+        b"[]",
+        b"not json",
+    ):
         assert not schedule.scheduled(raw)
 
 
