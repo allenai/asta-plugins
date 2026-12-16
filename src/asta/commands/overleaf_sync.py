@@ -568,11 +568,15 @@ def resolve_schedule_conflict(work: Path, prefix: str) -> bool:
         stamped_ours.pop("requires_asta", None)
     if default_schedule == "import":
         stamped_default.pop("requires_asta", None)
-    if ours not in (expected_ours, stamped_ours) or theirs not in (
-        base,
-        stamped_default,
+    # Python equality treats JSON booleans and numbers as interchangeable.
+    for actual, expected in (
+        (ours, (expected_ours, stamped_ours)),
+        (theirs, (base, stamped_default)),
     ):
-        return False
+        if json.dumps(actual, sort_keys=True) not in (
+            json.dumps(candidate, sort_keys=True) for candidate in expected
+        ):
+            return False
     ov.git("--literal-pathspecs", "checkout", "--theirs", "--", record, cwd=work)
     paper = work / prefix
     config = ov.load_config(paper)

@@ -1035,6 +1035,40 @@ def test_base_merge_reports_paper_and_schedule_conflicts_together(setup, github)
     assert not github["merges"]
 
 
+def test_mode_change_does_not_discard_a_pairing_metadata_edit(setup, github):
+    seed, project = prepare(setup)
+    path = _record(project / "paper")
+    pairing = json.loads(path.read_text())
+    pairing["extra"] = {"value": True}
+    path.write_text(json.dumps(pairing, indent=2) + "\n")
+    commit_all(project)
+    git(project, "push", "origin", "HEAD:main")
+    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
+    assert invoke(project).exit_code == 0
+
+    branch = "asta/overleaf-sync/1234567"
+    git(project, "fetch", "origin", branch)
+    git(project, "checkout", "--detach", f"origin/{branch}")
+    pairing = json.loads(path.read_text())
+    pairing["extra"]["value"] = 1
+    path.write_text(json.dumps(pairing) + "\n")
+    commit_all(project)
+    original = git(project, "rev-parse", "HEAD")
+    git(project, "push", "origin", f"HEAD:{branch}")
+    git(project, "checkout", "main")
+    import_only(project)
+
+    result = invoke(project)
+
+    assert result.exit_code == 0, result.output
+    assert "conflicts in .asta/overleaf/paper.json" in result.output
+    assert github["prs"][0]["body"].startswith(sync.IMPORT_CONFLICT_BODY)
+    assert git(project, "ls-remote", "origin", f"refs/heads/{branch}").split()[0] == (
+        original
+    )
+    assert not github["merges"]
+
+
 def test_sync_refuses_mode_change_only_on_open_pr(setup, github):
     seed, project = prepare(setup)
     overleaf_edit(seed, "main.tex", "Overleaf edit\n")
