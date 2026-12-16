@@ -773,7 +773,9 @@ def load_config(paper: Path) -> dict:
         ) from None
 
 
-def save_config(paper: Path, url: str, base: str, schedule: bool | None = None) -> None:
+def save_config(
+    paper: Path, url: str, base: str, schedule: bool | str | None = None
+) -> None:
     path = record_path(paper)
     if path.is_symlink():
         refuse(str(path), "is a symlink")
@@ -802,14 +804,18 @@ def save_config(paper: Path, url: str, base: str, schedule: bool | None = None) 
             isinstance(current, dict)
             and (current.get("url"), current.get("base")) == (url, base)
             and current.get("format", FORMAT) == FORMAT
-            and (schedule is None or current.get("schedule", False) is schedule)
+            and (
+                schedule is None
+                or current.get("schedule", False) is schedule
+                or (isinstance(schedule, str) and current.get("schedule") == schedule)
+            )
         ):
             return
         # Compatible releases may add fields this reader does not know about.
         updated = dict(current) if isinstance(current, dict) else {}
         updated.update(format_stamp(), url=url, base=base)
         if schedule:
-            updated["schedule"] = True
+            updated["schedule"] = schedule
         elif schedule is False:
             updated.pop("schedule", None)
         text = json.dumps(updated, indent=2) + "\n"
@@ -1269,10 +1275,24 @@ def overleaf() -> None:
     "(sync --github-owner visits only papers with it on). "
     "Default: on when first pairing, unchanged after.",
 )
+@click.option(
+    "--import-only",
+    is_flag=True,
+    help="Schedule import-only sync: runs open a PR with Overleaf edits for a "
+    "person to merge and never publish back to Overleaf.",
+)
 def pull(
-    url: str | None, directory: str | None, project: Path, schedule: bool | None = None
+    url: str | None,
+    directory: str | None,
+    project: Path,
+    schedule: bool | str | None = None,
+    import_only: bool = False,
 ) -> None:
     """Copy the Overleaf project into the paper directory and record its commit."""
+    if import_only:
+        if schedule is False:
+            raise click.UsageError("--import-only cannot be combined with --no-schedule.")
+        schedule = "import"
     root, paper, prefix = resolve(project, paired_directory(project, directory))
     config = load_config(paper)
     if not config and schedule is None:

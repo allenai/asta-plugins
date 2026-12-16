@@ -68,6 +68,20 @@ def test_pull_sets_and_clears_schedule(setup):
     assert schedule.scheduled_directories(project) == []
 
 
+def test_pull_import_only_sets_import_schedule(setup):
+    _, project = setup
+    assert run(project, "pull", URL, "--import-only").exit_code == 0
+    assert record(project)["schedule"] == "import"
+    commit_all(project)
+    assert run(project, "pull").exit_code == 0
+    assert record(project)["schedule"] == "import"
+    assert run(project, "pull", URL, "--schedule").exit_code == 0
+    assert record(project)["schedule"] is True
+    commit_all(project)
+    result = run(project, "pull", URL, "--import-only", "--no-schedule")
+    assert result.exit_code != 0
+
+
 def test_pull_without_flag_keeps_schedule(setup):
     _, project = setup
     assert run(project, "pull", URL, "--schedule").exit_code == 0
