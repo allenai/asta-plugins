@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic as _sync_monotonic
 from time import sleep as _sync_sleep
 from uuid import uuid4
@@ -213,6 +213,69 @@ def git_bytes(
 
 def git(*args: str, **kwargs) -> str:
     return os.fsdecode(git_bytes(*args, **kwargs)).rstrip("\n")
+
+
+def clone_workspace(
+    url: str, dest: Path, *, branch: str | None = None, cwd: Path | None = None
+) -> None:
+    branch_options = ["--branch", branch] if branch is not None else []
+    git(
+        "clone",
+        "--quiet",
+        "--no-local",
+        "--no-checkout",
+        "--filter=blob:none",
+        "--single-branch",
+        "--no-tags",
+        *branch_options,
+        "--",
+        url,
+        str(dest),
+        cwd=dest.parent if cwd is None else cwd,
+    )
+
+
+def sparse_workspace(root: Path, *paths: str) -> None:
+    """Set sparse paths and ancestor metadata before a fresh clone's first checkout."""
+
+    paths = tuple(path.removesuffix("/") for path in paths)
+    if any(
+        "\r" in path
+        or "\n" in path
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+        for path in paths
+    ):
+        raise SyncError(
+            "Sparse checkout paths must be canonical workspace-relative paths without line breaks.",
+            recovery="paper-directory",
+        )
+
+    def pattern(path: str) -> str:
+        return "/" + re.sub(r"([\\*?\[\] ])", r"\\\1", path)
+
+    parents = sorted(
+        {parent.as_posix() for path in paths for parent in PurePosixPath(path).parents}
+    )
+    patterns = []
+    for parent in parents:
+        if parent != "." and not any(
+            parent == path or parent.startswith(f"{path}/") for path in paths
+        ):
+            # A file or symlink at an ancestor must remain visible to path checks.
+            patterns.extend((pattern(parent), f"!{pattern(parent)}/*"))
+    for parent in parents:
+        for name in (".gitattributes", ".gitignore"):
+            patterns.append(pattern((PurePosixPath(parent) / name).as_posix()))
+    patterns.extend(map(pattern, paths))
+    # Configure the fresh clone before checkout, including on Git 2.29 where
+    # sparse-checkout set does not take a --no-cone option.
+    git("config", "core.sparseCheckout", "true", cwd=root)
+    git("config", "core.sparseCheckoutCone", "false", cwd=root)
+    sparse_file = root / git(
+        "rev-parse", "--git-path", "info/sparse-checkout", cwd=root
+    )
+    sparse_file.parent.mkdir(parents=True, exist_ok=True)
+    sparse_file.write_bytes(os.fsencode("\n".join(patterns) + "\n"))
 
 
 def publish_message(reviewed: str) -> str:

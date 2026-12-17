@@ -3,6 +3,7 @@
 import base64
 import importlib
 import json
+import os
 import subprocess
 
 import pytest
@@ -212,6 +213,71 @@ def github_points_at(monkeypatch, base, repos):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
 
 
+def test_scheduled_discovery_skips_repos_that_no_longer_have_a_pairing(
+    tmp_path, monkeypatch
+):
+    git(tmp_path, "init", "-qb", "main", "empty")
+    git(tmp_path, "init", "-qb", "main", "unpaired")
+    unpaired = tmp_path / "unpaired"
+    (unpaired / "ordinary.txt").write_text("unrelated\n")
+    commit_all(unpaired)
+    repos = {"o/empty": "empty", "o/unpaired": "unpaired"}
+    github_points_at(monkeypatch, tmp_path, repos)
+    monkeypatch.setattr(
+        schedule, "owner_repos", lambda owner: [(n, None) for n in repos]
+    )
+
+    result = run(tmp_path, "sync", "--github-owner", "o")
+
+    assert result.exit_code == 0, result.output
+    assert "No paper with schedule turned on" in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX filenames and symlinks")
+def test_sparse_workspace_checks_out_literal_nested_paths(tmp_path):
+    git(tmp_path, "init", "-qb", "main", "source")
+    source = tmp_path / "source"
+    paper_dir = "studies/a *?[1]/paper"
+    files = {
+        f"{paper_dir}/main.tex",
+        ov.record_of(paper_dir),
+        "studies/.gitignore",
+        "studies/blocked",
+        ".gitattributes",
+    }
+    for name in files | {"studies/a xy1/paper/main.tex", "studies/other.txt"}:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n")
+    (source / "studies/link").symlink_to("blocked")
+    commit_all(source)
+    dest = tmp_path / "sparse"
+    ov.clone_workspace(str(source), dest)
+    ov.sparse_workspace(
+        dest,
+        f"{paper_dir}/",
+        ov.record_of(paper_dir),
+        "studies/blocked/paper",
+        "studies/link/paper",
+    )
+    ov.git("reset", "--hard", "HEAD", cwd=dest)
+
+    assert (dest / "studies/link").is_symlink()
+    assert {
+        name for name in git(dest, "ls-files").splitlines() if (dest / name).is_file()
+    } == files | {"studies/link"}
+
+
+@pytest.mark.parametrize(
+    "path", ["", ".", "/", "/paper", "./paper", "a//b", "a/../b", "a\rb", "a\nb"]
+)
+def test_sparse_workspace_rejects_invalid_paths(tmp_path, path):
+    git(tmp_path, "init", "-qb", "main")
+
+    with pytest.raises(ov.SyncError, match="Sparse checkout paths"):
+        ov.sparse_workspace(tmp_path, path)
+
+
 def test_clone_failure_is_that_repos_failure(setup, monkeypatch):
     _, project = setup
     assert run(project, "pull", URL, "--schedule").exit_code == 0
@@ -250,21 +316,50 @@ def test_clone_failure_is_that_repos_failure(setup, monkeypatch):
     assert "Sync failed for: o/missing, o/crash." in result.output
 
 
-def test_scheduled_uses_environment_identity_in_a_fresh_clone(
-    setup, github, monkeypatch
-):
+def test_scheduled_sync_uses_sparse_partial_clones(setup, github, monkeypatch):
     seed, project = setup
     assert run(project, "pull", URL, "--schedule").exit_code == 0
+    (project / "large.bin").write_bytes(os.urandom(1024 * 1024))
     commit_all(project)
+    blob = git(project, "rev-parse", "HEAD:large.bin")
     git(project, "push", "origin", "main")
+    git(project.parent / "workspace.git", "config", "uploadpack.allowFilter", "true")
     overleaf_edit(seed, "main.tex", "co-author edit\n")
     monkeypatch.setattr(schedule, "owner_repos", lambda name: [("o/paper", None)])
     github_points_at(monkeypatch, project.parent, {"o/paper": "workspace.git"})
-    # The real clone runs; no user.* configuration: the runner supplies GIT_AUTHOR_*/GIT_COMMITTER_*.
+
+    def verify_checkout(root, *, paper_present):
+        assert (root / "paper/main.tex").exists() is paper_present
+        assert record(root)["schedule"] is True
+        assert not (root / "large.bin").exists()
+        assert f"?{blob}" in git(
+            root, "rev-list", "--objects", "--all", "--missing=print"
+        )
+
+    sync_workspace = sync_module.sync_workspace
+    pull_into = sync_module.pull_into
+    observed = []
+
+    def check_discovery(root, directory):
+        verify_checkout(root, paper_present=False)
+        observed.append("discovery")
+        return sync_workspace(root, directory)
+
+    def check_import(root, directory):
+        verify_checkout(root, paper_present=True)
+        observed.append("import")
+        return pull_into(root, directory)
+
+    monkeypatch.setattr(sync_module, "sync_workspace", check_discovery)
+    monkeypatch.setattr(sync_module, "pull_into", check_import)
     result = run(project, "sync", "--github-owner", "o")
     assert result.exit_code == 0, result.output
     assert len(github["prs"]) == 1
     assert "waiting for checks" in result.output
+    result = run(project, "sync", "--github-owner", "o")
+    assert result.exit_code == 0, result.output
+    assert len(github["prs"]) == 1
+    assert observed == ["discovery", "import", "discovery", "import"]
 
 
 @pytest.mark.parametrize(

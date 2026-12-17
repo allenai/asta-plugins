@@ -637,6 +637,15 @@ def sync_pr(
     return pr
 
 
+def sync_branch_head(root: Path, ref: str) -> str:
+    # ls-remote can match any ref with the requested suffix.
+    for line in ov.git("ls-remote", "--heads", "origin", ref, cwd=root).splitlines():
+        oid, _, name = line.partition("\t")
+        if name == ref:
+            return oid
+    return ""
+
+
 def owned_branch(work: Path, tip: str, old_head: str, prefix: str) -> bool:
     """Whether a PR-less reserved branch holds only sync-created paper commits."""
     try:
@@ -649,31 +658,6 @@ def owned_branch(work: Path, tip: str, old_head: str, prefix: str) -> bool:
     ancestor = ov.git("merge-base", tip, old_head, cwd=work)
     changed = ov.git("diff", "--name-only", ancestor, old_head, cwd=work)
     return all(ov.in_pair(name, prefix) for name in changed.splitlines())
-
-
-def clone_reference_options(root: Path) -> list[str]:
-    """Borrow objects only from an independent, complete local object store."""
-    reference = (root / ov.git("rev-parse", "--git-common-dir", cwd=root)).resolve()
-    # Shallow/grafted stores cannot be references. Promisor objects may be absent,
-    # and alternates can hide an incomplete store further along the chain.
-    if any(
-        (reference / name).exists()
-        for name in ("shallow", "info/grafts", "objects/info/alternates")
-    ) or any((reference / "objects/pack").glob("*.promisor")):
-        return []
-    try:
-        ov.git(
-            "config",
-            "--get-regexp",
-            r"^(extensions\.partialclone|remote\..*\.promisor)$",
-            cwd=root,
-        )
-    except ov.GitCommandError as exc:
-        if exc.returncode == 1:  # No partial-clone configuration exists.
-            return ["--reference-if-able", str(reference), "--dissociate"]
-    # Configured partial clones need not have any .promisor packs yet. An
-    # unreadable configuration is also no reason to risk the optimization.
-    return []
 
 
 def already_synced(root: Path, config: dict, prefix: str, branch: str) -> bool:
@@ -863,29 +847,36 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
         try:
             pr = sync_pr(root, repo, branch, default_name)
             origin = ov.git("remote", "get-url", "origin", cwd=root)
-            clone_options = clone_reference_options(root)
+            record = ov.record_of(prefix)
             with tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp) / "workspace"
-                # Borrow local objects so only commits missing here cross the network.
-                ov.git(
-                    "clone",
-                    "--no-checkout",
-                    *clone_options,
-                    "--",
-                    origin,
-                    str(work),
-                    cwd=root,
-                )
+                ov.clone_workspace(origin, work, branch=default_name, cwd=root)
+                ov.sparse_workspace(work, prefix, record)
                 # Preserve identity without copying credential configuration.
                 for key, value in identity.items():
                     ov.git("config", key, value, cwd=work)
                 tip = ov.git("rev-parse", f"origin/{default_name}", cwd=work)
-                old = ov.git(
-                    "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=root
-                ).split()
-                old_head = old[0] if old else ""
+                branch_ref = f"refs/heads/{branch}"
+                old_head = sync_branch_head(root, branch_ref)
                 if pr and old_head != pr["headRefOid"]:
                     raise ov.SyncError("Sync branch changed while reading it; retry.")
+                if old_head:
+                    try:
+                        ov.git("fetch", "--no-tags", "origin", branch_ref, cwd=work)
+                    except ov.GitCommandError as fetch_error:
+                        try:
+                            current = sync_branch_head(work, branch_ref)
+                        except ov.GitCommandError:
+                            raise fetch_error from None
+                        if current != old_head:
+                            raise ov.SyncError(
+                                "Sync branch changed while reading it; retry."
+                            ) from None
+                        raise
+                    if ov.git("rev-parse", "FETCH_HEAD", cwd=work) != old_head:
+                        raise ov.SyncError(
+                            "Sync branch changed while reading it; retry."
+                        )
                 # A branch pushed before PR creation is replaceable; anything else
                 # on the reserved name may be someone's work.
                 if (
@@ -914,10 +905,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         raise ov.SyncError(
                             "Sync branch changes files outside the paper; resolve it manually."
                         )
-                    # Unrelated default-branch work does not invalidate this head's
-                    # checks. Refresh only changed paper or GitHub's required base.
-                    if ov.tree(work, ancestor, prefix) != ov.tree(
-                        work, tip, prefix
+                    # Refresh changed paper or pairing data, or a base GitHub requires.
+                    if any(
+                        ov.tree(work, ancestor, path) != ov.tree(work, tip, path)
+                        for path in (prefix, record)
                     ) or pr["mergeStateStatus"] in {"BEHIND", "DIRTY"}:
                         merge = subprocess.run(
                             ["git", "merge", "--no-commit", "--no-ff", tip],
@@ -985,7 +976,6 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     )
                     pr["body"] = body
                 after = ov.load_config(work / prefix)
-                record = ov.record_of(prefix)
                 changed = bool(
                     ov.git("status", "--porcelain", "--", prefix, record, cwd=work)
                 )
@@ -1005,7 +995,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 head = ov.git("rev-parse", "HEAD", cwd=work)
                 differs = any(
                     ov.tree(work, tip, path) != ov.tree(work, head, path)
-                    for path in (prefix, ov.record_of(prefix))
+                    for path in (prefix, record)
                 )
                 if differs or pr:
                     final_paths = changed_paths(
@@ -1019,9 +1009,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     if head != old_head:
                         ov.git(
                             "push",
-                            f"--force-with-lease=refs/heads/{branch}:{old_head}",
+                            f"--force-with-lease={branch_ref}:{old_head}",
                             "origin",
-                            f"{head}:refs/heads/{branch}",
+                            f"{head}:{branch_ref}",
                             cwd=work,
                         )
                     opened = not pr
@@ -1106,7 +1096,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     # Derive squash credits from Overleaf's Git authors across the
                     # entire imported range, never from workspace commit bodies.
                     default_config = json.loads(
-                        ov.git("show", f"{tip}:{ov.record_of(prefix)}", cwd=work)
+                        ov.git("show", f"{tip}:{record}", cwd=work)
                     )
                     authors = credits(work, default_config, after["base"], prefix)
                     trailers = {f"Co-authored-by: {author}" for author in authors}

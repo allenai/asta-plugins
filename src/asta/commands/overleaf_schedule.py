@@ -165,14 +165,10 @@ def github_credentials():
 
 def clone(name: str, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    ov.git(
-        "clone",
-        "--quiet",
-        "--",
-        f"https://github.com/{name}.git",
-        str(dest),
-        cwd=dest.parent,
-    )
+    ov.clone_workspace(f"https://github.com/{name}.git", dest)
+    if ov.resolve_commit(dest, "HEAD") is not None:
+        ov.sparse_workspace(dest, ov.RECORDS)
+        ov.git("reset", "--quiet", "--hard", "HEAD", cwd=dest)
     return dest
 
 
