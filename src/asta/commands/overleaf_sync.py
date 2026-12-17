@@ -34,25 +34,6 @@ DEFAULT_BODY = (
 )
 # A conflict line means a person has something to do.
 CONFLICT_BODY = DEFAULT_BODY.replace("Nothing to do: this PR", "This PR")
-# `"schedule": "import"` records: a person merges, and nothing goes back to Overleaf.
-IMPORT_BODY = (
-    MARKER
-    + "\n"
-    + f"<!-- asta-overleaf-sync-format: {ov.IMPORT_FORMAT} -->"
-    + "\n\nCo-author edits from Overleaf, brought in by the Overleaf sync. "
-    "Merge this PR to bring them into the workspace. This paper's sync imports "
-    "only: it does not merge this PR or publish workspace changes back to Overleaf."
-)
-IMPORT_CONFLICT_BODY = IMPORT_BODY.replace(
-    "Merge this PR", "Resolve, then merge this PR"
-)
-
-
-def import_only(config: dict) -> bool:
-    """Whether the pairing record limits sync to opening import PRs."""
-    return config.get("schedule") == "import"
-
-
 RECORD_MARKER = "<!-- asta-overleaf-record-not-used -->"
 # Replaces RECORD_MARKER once the record counts again, so a later fallback posts anew.
 RECORD_RESOLVED_MARKER = "<!-- asta-overleaf-record-used-again -->"
@@ -176,12 +157,7 @@ def check_stamp(value: str, where: str, *, comment: bool = False) -> None:
         if not fields or not re.fullmatch(r"[0-9]{1,9}", fields[0]):
             raise ValueError("invalid sync format")
         release = REQUIRES_ASTA.search(fields[1]) if len(fields) > 1 else None
-        ov.check_format(
-            int(fields[0]),
-            release[1] if release else None,
-            where,
-            supported=ov.IMPORT_FORMAT if comment else ov.FORMAT,
-        )
+        ov.check_format(int(fields[0]), release[1] if release else None, where)
     except ValueError:
         raise ov.malformed_format(where) from None
 
@@ -473,13 +449,8 @@ def conflict_files(root: Path, prefix: str):
     )
 
 
-def reset_status(
-    root: Path, repo: str, pr: dict, notice="", line="", *, importing=False
-):
-    if importing:
-        body = IMPORT_CONFLICT_BODY + f"\n\n{line}" if line else IMPORT_BODY
-    else:
-        body = CONFLICT_BODY + f"\n\n{line}" if line else DEFAULT_BODY
+def reset_status(root: Path, repo: str, pr: dict, notice="", line=""):
+    body = CONFLICT_BODY + f"\n\n{line}" if line else DEFAULT_BODY
     body = with_notice(body, notice or record_notice(pr["body"]))
     if pr["body"] != body:
         gh(
@@ -521,68 +492,6 @@ def conflict_message(
         + f"; each change's author must resolve the conflict in {pr_url}.",
         commits,
     )
-
-
-def resolve_schedule_conflict(work: Path, prefix: str) -> bool:
-    """Resolve a sync-base update overlapping a default-branch mode change."""
-    record = ov.record_of(prefix)
-    unmerged = ov.git_bytes(
-        "--literal-pathspecs", "ls-files", "--unmerged", "-z", "--", record, cwd=work
-    )
-    entries = [
-        entry.split(b"\t", 1)[0].split() for entry in unmerged.split(b"\0") if entry
-    ]
-    if [(mode, stage) for mode, _, stage in entries] != [
-        (b"100644", b"1"),
-        (b"100644", b"2"),
-        (b"100644", b"3"),
-    ]:
-        return False
-    try:
-        base, ours, theirs = (
-            json.loads(ov.git_bytes("cat-file", "blob", oid.decode(), cwd=work))
-            for _, oid, _ in entries
-        )
-    except ValueError:
-        return False
-    if not all(isinstance(config, dict) for config in (base, ours, theirs)):
-        return False
-    imported = ours.get("base")
-    if not isinstance(imported, str) or not ov.SHA.fullmatch(imported):
-        return False
-    base_schedule = base.get("schedule", False)
-    default_schedule = theirs.get("schedule", False)
-    if (type(base_schedule), base_schedule) == (
-        type(default_schedule),
-        default_schedule,
-    ):
-        return False
-
-    # Apart from a format stamp, each side must have updated only its own field.
-    expected_ours = {**base, "base": imported}
-    base.pop("schedule", None)
-    theirs.pop("schedule", None)
-    stamped_ours = {**expected_ours, **ov.pairing_stamp(base_schedule)}
-    stamped_default = {**base, **ov.pairing_stamp(default_schedule)}
-    if base_schedule == "import":
-        stamped_ours.pop("requires_asta", None)
-    if default_schedule == "import":
-        stamped_default.pop("requires_asta", None)
-    # Python equality treats JSON booleans and numbers as interchangeable.
-    for actual, expected in (
-        (ours, (expected_ours, stamped_ours)),
-        (theirs, (base, stamped_default)),
-    ):
-        if json.dumps(actual, sort_keys=True) not in (
-            json.dumps(candidate, sort_keys=True) for candidate in expected
-        ):
-            return False
-    ov.git("--literal-pathspecs", "checkout", "--theirs", "--", record, cwd=work)
-    paper = work / prefix
-    config = ov.load_config(paper)
-    ov.save_config(paper, config["url"], imported)
-    ov.git("--literal-pathspecs", "add", "--", record, cwd=work)
-    return True
 
 
 def conflict_line(root: Path, repo: str, commits: list[str]) -> str:
@@ -827,29 +736,6 @@ def already_synced(root: Path, config: dict, prefix: str, branch: str) -> bool:
     return default_ref == f"refs/heads/{default.get('name')}"
 
 
-def close_attention(root: Path, repo: str, project_id: str):
-    """Close the repo-visible failure notice once a run finishes cleanly."""
-    issues = gh(
-        root,
-        "api",
-        f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100",
-    )
-    for issue in issues:
-        if issue[
-            "title"
-        ] == f"Overleaf sync needs attention ({project_id})" and MARKER in (
-            issue.get("body") or ""
-        ):
-            gh(
-                root,
-                "api",
-                f"repos/{repo}/issues/{issue['number']}",
-                "--method",
-                "PATCH",
-                payload={"state": "closed"},
-            )
-
-
 def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
     root, paper, prefix = ov.resolve(project, directory)
     # resolve() currently guarantees this; keep the write boundary explicit here.
@@ -861,13 +747,11 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
             "Import and commit the paper with overleaf pull before scheduling sync."
         )
     project_id = ov.validate_url(config["url"]).rsplit("/", 1)[1]
-    importing = import_only(config)
     lock_ref = f"refs/asta/overleaf-sync-lock/{project_id}"
     # Read origin first so a refused Git login fails before any slower GitHub calls.
     held = ov.git("ls-remote", "--refs", "origin", lock_ref, cwd=root)
     branch = f"asta/overleaf-sync/{project_id}"
-    # Publication state says nothing about unimported edits in import-only mode.
-    if not importing and not held and already_synced(root, config, prefix, branch):
+    if not held and already_synced(root, config, prefix, branch):
         message = "Overleaf already matches the committed paper."
         click.echo(message)
         return COMPLETE, message
@@ -957,22 +841,11 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
             with tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp) / "workspace"
                 ov.clone_workspace(origin, work, branch=default_name, cwd=root)
-                record = ov.record_of(prefix)
-                ov.sparse_workspace(work, prefix, record)
+                ov.sparse_workspace(work, prefix, ov.record_of(prefix))
                 # Preserve identity without copying credential configuration.
                 for key, value in identity.items():
                     ov.git("config", key, value, cwd=work)
                 tip = ov.git("rev-parse", f"origin/{default_name}", cwd=work)
-                ov.git("checkout", "--detach", tip, cwd=work)
-                default_config = ov.load_config(work / prefix)
-                if not default_config or default_config["url"] != config["url"]:
-                    raise ov.SyncError(
-                        "The default branch changed the linked Overleaf project; update this checkout and retry."
-                    )
-                if importing != import_only(default_config):
-                    raise ov.SyncError(
-                        "The default branch changed the Overleaf sync mode; update this checkout and retry."
-                    )
                 old = ov.git(
                     "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=root
                 ).split()
@@ -1008,9 +881,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         f"repos/{repo}/issues/{pr['number']}/labels",
                         payload={"labels": [LABEL]},
                     )
+                ov.git("checkout", "--detach", (old_head if pr else tip), cwd=work)
                 # Never merge or commit files outside the linked paper directory.
                 if old_head and pr:
-                    ov.git("checkout", "--detach", old_head, cwd=work)
                     ancestor = ov.git("merge-base", tip, old_head, cwd=work)
                     outside = ov.git(
                         "diff", "--name-only", ancestor, old_head, cwd=work
@@ -1020,10 +893,10 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             "Sync branch changes files outside the paper; resolve it manually."
                         )
                     # Unrelated default-branch work does not invalidate this head's
-                    # checks. Refresh for paper or pairing changes, or a required base.
+                    # checks. Refresh only changed paper or GitHub's required base.
                     if any(
                         ov.tree(work, ancestor, path) != ov.tree(work, tip, path)
-                        for path in (prefix, record)
+                        for path in (prefix, ov.record_of(prefix))
                     ) or pr["mergeStateStatus"] in {"BEHIND", "DIRTY"}:
                         merge = subprocess.run(
                             ["git", "merge", "--no-commit", "--no-ff", tip],
@@ -1033,15 +906,14 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             **ov.no_terminal(),
                         )
                         if merge.returncode:
-                            paths = changed_paths(work, "--diff-filter=U")
-                            if not paths:
-                                raise ov.SyncError(
-                                    "Could not merge the workspace base; check Git merge configuration and retry."
-                                )
-                            if paths != [record] or not resolve_schedule_conflict(
-                                work, prefix
-                            ):
+                            paths = ov.git(
+                                "diff", "--name-only", "--diff-filter=U", cwd=work
+                            ).splitlines()
+                            if paths:
                                 raise conflict_message(work, tip, paths, pr["url"])
+                            raise ov.SyncError(
+                                "Could not merge the workspace base; check Git merge configuration and retry."
+                            )
                         if (work / ".git/MERGE_HEAD").exists():
                             ov.git(
                                 "commit",
@@ -1057,10 +929,6 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 if before.get("url") != config["url"]:
                     raise ov.SyncError(
                         "The default branch changed the linked Overleaf project; update this checkout and retry."
-                    )
-                if importing != import_only(before):
-                    raise ov.SyncError(
-                        "The sync branch changed the Overleaf sync mode; reconcile it with the default branch."
                     )
                 marked = conflict_files(work, prefix)
                 if marked:
@@ -1096,14 +964,11 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     )
                     pr["body"] = body
                 after = ov.load_config(work / prefix)
+                record = ov.record_of(prefix)
                 changed = bool(
                     ov.git("status", "--porcelain", "--", prefix, record, cwd=work)
                 )
-                if (
-                    changed
-                    and not importing
-                    and only_recorded_base_changed(work, prefix, before, after)
-                ):
+                if changed and only_recorded_base_changed(work, prefix, before, after):
                     ov.git("restore", "--", record, cwd=work)
                     changed = False
                 if changed:
@@ -1119,7 +984,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 head = ov.git("rev-parse", "HEAD", cwd=work)
                 differs = any(
                     ov.tree(work, tip, path) != ov.tree(work, head, path)
-                    for path in (prefix, record)
+                    for path in (prefix, ov.record_of(prefix))
                 )
                 if differs or pr:
                     final_paths = changed_paths(
@@ -1146,10 +1011,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                             f"repos/{repo}/pulls",
                             payload={
                                 "title": "Sync Overleaf paper",
-                                "body": with_notice(
-                                    IMPORT_BODY if importing else DEFAULT_BODY,
-                                    notice,
-                                ),
+                                "body": with_notice(DEFAULT_BODY, notice),
                                 "head": branch,
                                 "base": default_name,
                             },
@@ -1187,24 +1049,8 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         )
                     # New edits or a refreshed base always need their own checks and
                     # a later quiet run; never merge a just-created/updated head.
-                    if importing:
-                        reset_status(root, repo, pr, notice, importing=importing)
-                        close_attention(root, repo, project_id)
-                        verb = (
-                            "Opened"
-                            if opened
-                            else "Updated"
-                            if changed or head != old_head
-                            else "Waiting on"
-                        )
-                        message = (
-                            f"{verb} {pr['url']}; a person merges it to bring in "
-                            "the Overleaf edits. Nothing is published to Overleaf."
-                        )
-                        click.echo(message)
-                        return PERSON, message
                     if changed or head != old_head:
-                        reset_status(root, repo, pr, notice, importing=importing)
+                        reset_status(root, repo, pr, notice)
                         message = (
                             f"{'Opened' if opened else 'Updated'} {pr['url']}; "
                             "waiting for checks and a run with no new Overleaf edits."
@@ -1229,7 +1075,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         or not checks_pass(pr)
                     ):
                         # GitHub's merge box already shows why; keep the body quiet.
-                        reset_status(root, repo, pr, notice, importing=importing)
+                        reset_status(root, repo, pr, notice)
                         message = f"Waiting on {pr['url']}: {waiting_message(pr, head)}"
                         click.echo(message)
                         action = person_action(pr, head)
@@ -1238,6 +1084,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                         return WAITING, f"{pr['url']}: {observed_state(pr, head)}"
                     # Derive squash credits from Overleaf's Git authors across the
                     # entire imported range, never from workspace commit bodies.
+                    default_config = json.loads(
+                        ov.git("show", f"{tip}:{ov.record_of(prefix)}", cwd=work)
+                    )
                     authors = credits(work, default_config, after["base"], prefix)
                     trailers = {f"Co-authored-by: {author}" for author in authors}
                     # Re-check the exact head being merged, independent of the
@@ -1249,7 +1098,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     )
                     ov.require_expected_tip(work, tip, f"refs/heads/{default_name}")
                     # A merged sync PR must not still show a resolved conflict.
-                    reset_status(root, repo, pr, notice, importing=importing)
+                    reset_status(root, repo, pr, notice)
                     with tempfile.NamedTemporaryFile(mode="w", suffix=".md") as body:
                         body.write("\n".join(sorted(trailers)) + "\n")
                         body.flush()
@@ -1274,19 +1123,6 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     ov.git("fetch", "origin", default_name, cwd=work)
                     tip = ov.git("rev-parse", "FETCH_HEAD", cwd=work)
                     ov.git("checkout", "--detach", tip, cwd=work)
-                    if import_only(ov.load_config(work / prefix)):
-                        close_attention(root, repo, project_id)
-                        message = (
-                            "The sync PR merged. The default branch switched to "
-                            "import-only, so this run skipped publication."
-                        )
-                        click.echo(message)
-                        return COMPLETE, message
-                if importing:
-                    close_attention(root, repo, project_id)
-                    message = "No new Overleaf edits to import."
-                    click.echo(message)
-                    return COMPLETE, message
                 click.get_current_context().invoke(
                     ov.publish,
                     project=work,
@@ -1295,7 +1131,25 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     expected_commit=tip,
                     record_noop=True,
                 )
-                close_attention(root, repo, project_id)
+                issues = gh(
+                    root,
+                    "api",
+                    f"repos/{repo}/issues?state=open&labels={LABEL}&per_page=100",
+                )
+                for issue in issues:
+                    if issue[
+                        "title"
+                    ] == f"Overleaf sync needs attention ({project_id})" and MARKER in (
+                        issue.get("body") or ""
+                    ):
+                        gh(
+                            root,
+                            "api",
+                            f"repos/{repo}/issues/{issue['number']}",
+                            "--method",
+                            "PATCH",
+                            payload={"state": "closed"},
+                        )
                 click.echo("Overleaf sync complete.")
                 return COMPLETE, "Overleaf sync complete."
         except ov.FormatError:
@@ -1306,7 +1160,7 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 target = None if isinstance(exc, BuildConfigError) else pr
                 if target and isinstance(exc, ConflictError):
                     line = conflict_line(root, repo, exc.commits)
-                    reset_status(root, repo, target, notice, line, importing=importing)
+                    reset_status(root, repo, target, notice, line)
                 else:
                     report(root, repo, project_id, exc.format_message(), target, notice)
             except ov.SyncError:

@@ -181,20 +181,10 @@ when the URL or base changes; unchanged configs retain their original bytes.
 An additive field must remain valid when an older runner changes either the URL
 or base without updating that field. If correctness requires older runners to
 recompute or invalidate it (for example, a cached tree derived from `base`),
-introducing the field requires a format bump. The original boolean `schedule` field is additive. `sync --github-owner`
+introducing the field requires a format bump. The config's `schedule` field is
+such an additive field: an older runner ignores it, and `sync --github-owner`
 treats a code-search hit only as a candidate until it has read the record itself.
 `FORMAT_RELEASE` names the first asta release that understands that format.
-A `schedule` of `"import"` turns on import-only sync: each run brings new
-Overleaf edits into the sync PR and stops there. It never merges that PR and
-never publishes the default branch back to Overleaf, so it needs no branch
-protection; a person merges the PR. It is a string rather than a separate flag
-so that a release predating it, whose `sync --github-owner` reads only
-`"schedule": true`, skips the paper instead of syncing it both ways.
-Import-only pairings and their sync PRs use format 2. Format-aware older
-clients refuse those records on direct sync, even when they bypass discovery.
-`pull --import-only` stamps the pairing automatically. Changing the pairing
-back to two-way or manual sync writes format 1. Pause older runners before
-changing modes and upgrade them before resuming.
 An absent JSON `format` field is legacy state; an explicit `null` is malformed.
 Empty PR/lock stamps and unterminated PR stamps are malformed, not legacy state.
 PR/lock format numbers must contain one to nine ASCII decimal digits and be positive;
@@ -232,8 +222,8 @@ past an Overleaf edit: a pull can then skip a co-author's edit. In exchange, no
 unusual but legitimate history (such as a `base` set by an older version) can leave
 the sync refusing on every run. Overleaf keeps every edit, so a skipped edit is
 recoverable: the [recovery reference](../plugins/asta-tools/skills/workspace/workflows/overleaf-recovery.md#recovering-a-skipped-co-author-edit)
-says how to find it in Overleaf's history and bring it back. Two-way sync also publishes
-whatever reaches the default branch (import-only sync never publishes), so review of paper changes rests on the
+says how to find it in Overleaf's history and bring it back. Sync also publishes
+whatever reaches the default branch, so review of paper changes rests on the
 default branch's protection rules, not on the CLI. Requiring PRs alone does
 not require human approval; require approving reviews when the team wants a
 person to review every change. Sync waits for those approvals. The
@@ -360,12 +350,8 @@ workflow; a refused remote Git probe returns immediately, including a missing
 Overleaf login on a project with no published record. On the first unchanged
 sync without a record, the full workflow best-effort writes the sync point to
 origin so later runs can take the shortcut. A manual no-op `publish` writes
-nothing. Scheduled discovery checks out the pairing records. The temporary
-sync checkout contains the selected paper, its pairing record and the
-applicable Git ignore and attribute files. It fetches the history of the
-default branch and any existing sync branch, downloading file contents as
-needed when the server supports partial clone. Git falls back to transferring
-the full objects for those branches when the server does not support filtering.
+nothing. Workspace clones reuse local objects only from complete checkouts;
+shallow, grafted, partial and alternate-backed checkouts use a regular clone.
 
 ## Sync limitations
 

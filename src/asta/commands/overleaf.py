@@ -13,7 +13,6 @@ from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic as _sync_monotonic
 from time import sleep as _sync_sleep
-from typing import Literal
 from uuid import uuid4
 
 import click
@@ -32,7 +31,6 @@ SHA = re.compile(r"[0-9a-f]{40}")
 # format 1.
 FORMAT = 1
 FORMAT_RELEASE = "0.116.0"
-IMPORT_FORMAT = 2
 RELEASE = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}")
 FULL_OID = r"[0-9a-f]{40}(?:[0-9a-f]{24})?"
 # Git's `rev-parse --local-env-vars` list, plus the namespace override.
@@ -692,16 +690,12 @@ def format_stamp() -> dict:
     return {"format": FORMAT, "requires_asta": FORMAT_RELEASE}
 
 
-def pairing_stamp(schedule) -> dict:
-    return {"format": IMPORT_FORMAT} if schedule == "import" else format_stamp()
-
-
-def check_format(version, release, where: str, *, supported: int = FORMAT) -> None:
+def check_format(version, release, where: str) -> None:
     """Stop before reading state in a format this CLI does not understand."""
     # Callers default only an absent field to legacy format 1; null is invalid.
     if isinstance(version, bool) or not isinstance(version, int) or version < 1:
         raise malformed_format(where)
-    if version > supported:
+    if version > FORMAT:
         needed = (
             f"asta {release} or later"
             if isinstance(release, str) and RELEASE.fullmatch(release)
@@ -709,7 +703,7 @@ def check_format(version, release, where: str, *, supported: int = FORMAT) -> No
         )
         raise NewerFormatError(
             f"{where} uses Overleaf sync format {version}, but this asta reads up "
-            f"to format {supported}. Upgrade to {needed} and retry.",
+            f"to format {FORMAT}. Upgrade to {needed} and retry.",
             recovery="newer-sync-format",
         )
 
@@ -800,18 +794,6 @@ def open_record(path: Path, root: Path, *, create: bool = False) -> int:
         os.close(parent)
 
 
-def check_pairing_format(config: dict, where: str) -> None:
-    version = config.get("format", FORMAT)
-    required = pairing_stamp(config.get("schedule"))["format"]
-    check_format(version, config.get("requires_asta"), where, supported=required)
-    if version != required:
-        raise FormatError(
-            f'{where} requires "format": {IMPORT_FORMAT} for import-only sync. '
-            "Update the pairing record and retry.",
-            recovery="paper-configuration",
-        )
-
-
 def load_config(paper: Path) -> dict:
     path = record_path(paper)
     if path.is_symlink():
@@ -831,7 +813,9 @@ def load_config(paper: Path) -> dict:
         with os.fdopen(descriptor, encoding="utf-8") as record:
             config = json.load(record)
         if isinstance(config, dict):
-            check_pairing_format(config, str(path))
+            check_format(
+                config.get("format", 1), config.get("requires_asta"), str(path)
+            )
         if not isinstance(config, dict) or not isinstance(config.get("base"), str):
             raise ValueError("expected an object with a base commit")
         if not SHA.fullmatch(config["base"]) or not isinstance(config.get("url"), str):
@@ -847,9 +831,7 @@ def load_config(paper: Path) -> dict:
         ) from None
 
 
-def save_config(
-    paper: Path, url: str, base: str, schedule: bool | Literal["import"] | None = None
-) -> None:
+def save_config(paper: Path, url: str, base: str, schedule: bool | None = None) -> None:
     path = record_path(paper)
     if path.is_symlink():
         refuse(str(path), "is a symlink")
@@ -869,28 +851,25 @@ def save_config(
         except ValueError:
             current = None
         if isinstance(current, dict):
-            check_pairing_format(current, str(path))
+            check_format(
+                current.get("format", 1), current.get("requires_asta"), str(path)
+            )
         # Preserve bytes, including extra keys and formatting, when nothing changed.
         # Stamping alone must not turn an unchanged unversioned config into a diff.
         if (
             isinstance(current, dict)
             and (current.get("url"), current.get("base")) == (url, base)
-            and (
-                schedule is None
-                or current.get("schedule", False) is schedule
-                or (isinstance(schedule, str) and current.get("schedule") == schedule)
-            )
+            and current.get("format", FORMAT) == FORMAT
+            and (schedule is None or current.get("schedule", False) is schedule)
         ):
             return
         # Compatible releases may add fields this reader does not know about.
         updated = dict(current) if isinstance(current, dict) else {}
-        updated.update(url=url, base=base)
+        updated.update(format_stamp(), url=url, base=base)
         if schedule:
-            updated["schedule"] = schedule
+            updated["schedule"] = True
         elif schedule is False:
             updated.pop("schedule", None)
-        updated.pop("requires_asta", None)
-        updated.update(pairing_stamp(updated.get("schedule")))
         text = json.dumps(updated, indent=2) + "\n"
         record.seek(0)
         record.write(text)
@@ -1348,26 +1327,10 @@ def overleaf() -> None:
     "(sync --github-owner visits only papers with it on). "
     "Default: on when first pairing, unchanged after.",
 )
-@click.option(
-    "--import-only",
-    is_flag=True,
-    help="Schedule import-only sync: runs open a PR with Overleaf edits for a "
-    "person to merge and never publish back to Overleaf.",
-)
 def pull(
-    url: str | None,
-    directory: str | None,
-    project: Path,
-    schedule: bool | Literal["import"] | None = None,
-    import_only: bool = False,
+    url: str | None, directory: str | None, project: Path, schedule: bool | None = None
 ) -> None:
     """Copy the Overleaf project into the paper directory and record its commit."""
-    if import_only:
-        if schedule is not None:
-            raise click.UsageError(
-                "--import-only cannot be combined with --schedule or --no-schedule."
-            )
-        schedule = "import"
     root, paper, prefix = resolve(project, paired_directory(project, directory))
     config = load_config(paper)
     if not config and schedule is None:

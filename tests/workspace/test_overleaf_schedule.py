@@ -27,17 +27,9 @@ def record(project, directory="paper"):
     return json.loads((project / f".asta/overleaf/{directory}.json").read_text())
 
 
-def test_scheduled_reads_only_true_or_import():
+def test_scheduled_reads_only_true():
     assert schedule.scheduled(b'{"schedule": true}')
-    assert schedule.scheduled(b'{"schedule": "import"}')
-    for raw in (
-        None,
-        b"{}",
-        b'{"schedule": "daily"}',
-        b'{"schedule": 1}',
-        b"[]",
-        b"not json",
-    ):
+    for raw in (None, b"{}", b'{"schedule": "daily"}', b"[]", b"not json"):
         assert not schedule.scheduled(raw)
 
 
@@ -67,58 +59,6 @@ def test_pull_sets_and_clears_schedule(setup):
     assert "schedule" not in record(project)
     commit_all(project)
     assert schedule.scheduled_directories(project) == []
-
-
-def test_pull_import_only_sets_import_schedule(setup):
-    _, project = setup
-    assert run(project, "pull", URL, "--import-only").exit_code == 0
-    assert record(project)["schedule"] == "import"
-    commit_all(project)
-    assert run(project, "pull").exit_code == 0
-    assert record(project)["schedule"] == "import"
-    assert run(project, "pull", URL, "--schedule").exit_code == 0
-    assert record(project)["schedule"] is True
-
-
-@pytest.mark.parametrize("option", ["--schedule", "--no-schedule"])
-def test_pull_rejects_conflicting_schedule_flags(setup, option):
-    _, project = setup
-    result = run(project, "pull", URL, "--import-only", option)
-    assert result.exit_code == 2, result.output
-    assert "--import-only cannot be combined" in result.output
-    assert not (project / ".asta/overleaf/paper.json").exists()
-
-
-def test_sparse_checkout_keeps_literal_paths_and_ancestor_metadata(setup, tmp_path):
-    _, project = setup
-    paper = "nested folder/paper [draft]"
-    case = {
-        f"{paper}/main.tex": "main",
-        f"{paper}/sub/notes.tex": "notes",
-        ".gitignore": "*.log",
-        ".gitattributes": "*.tex text",
-        "nested folder/.gitignore": "*.aux",
-        "nested folder/.gitattributes": "*.tex text",
-        ".asta/overleaf/paper.json": "{}",
-    }
-    omitted = ["nested folder/paper d/main.tex", "nested folder/sibling.txt"]
-    for name, contents in (case | dict.fromkeys(omitted, "other")).items():
-        path = project / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(contents)
-    commit_all(project)
-    dest = tmp_path / "sparse"
-    ov.clone_workspace(str(project), dest)
-    ov.sparse_workspace(dest, f"{paper}/", f"{paper}/sub", ".asta/overleaf/paper.json/")
-    git(dest, "checkout", "main")
-    assert {name: (dest / name).read_text() for name in case} == case
-    assert all(not (dest / name).exists() for name in omitted)
-
-
-@pytest.mark.parametrize("separator", ["\r", "\n"])
-def test_sparse_checkout_rejects_line_breaks(tmp_path, separator):
-    with pytest.raises(ov.SyncError, match="carriage returns or newlines"):
-        ov.sparse_workspace(tmp_path, f"paper{separator}other")
 
 
 def test_pull_without_flag_keeps_schedule(setup):
@@ -224,9 +164,6 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
         "repos/o/on/contents/.asta/overleaf/nested/b.json": encoded(
             b'{"schedule": true}'
         ),
-        "repos/o/import/contents/.asta/overleaf/paper.json": encoded(
-            b'{"schedule": "import"}'
-        ),
         "repos/o/off/contents/.asta/overleaf/paper.json": encoded(
             b'{"schedule": false}'
         ),
@@ -240,7 +177,6 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
                 search_page(
                     search_hit("on"),
                     search_hit("on", ".asta/overleaf/nested/b.json"),
-                    search_hit("import"),
                     search_hit("off"),
                     search_hit("elsewhere", "docs/.asta/overleaf/paper.json"),
                     search_hit("gone"),
@@ -260,7 +196,7 @@ def test_owner_repos_searches_once_and_confirms_each_record(monkeypatch):
     assert len(searches) == 1
     query = next(a for a in searches[0] if a.startswith("q="))
     assert query == "q=schedule in:file path:.asta/overleaf extension:json user:o"
-    assert found == {"o/on": None, "o/import": None, "o/broken": found["o/broken"]}
+    assert found == {"o/on": None, "o/broken": found["o/broken"]}
     assert "HTTP 502" in found["o/broken"]
 
 

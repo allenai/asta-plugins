@@ -54,12 +54,10 @@ files, since untracked ones are not published.
 
 ## Schedule sync
 
-A paper's `.asta/overleaf/<paper dir>.json` record controls scheduling.
-The default `"schedule": true` enables two-way sync. Use `pull --import-only`
-to set `"schedule": "import"` for PRs that a person merges, with no publication
-to Overleaf. Use `pull --no-schedule` to keep the paper manual or
-`pull --schedule` to restore two-way sync. A runner released before import-only
-support skips `"schedule": "import"`. A hosted
+A paper turns on scheduled sync with `"schedule": true` in its
+`.asta/overleaf/<paper dir>.json` record. `pull` sets it when it first pairs a
+paper; pass `--no-schedule` to keep that paper manual. `--schedule` and
+`--no-schedule` on a later `pull`, or a PR to the record, change it. A hosted
 runner then runs one command on its own timer:
 
 ```bash
@@ -67,7 +65,7 @@ asta workspace overleaf sync --github-owner my-org
 ```
 
 It finds that user's or org's scheduled papers with one GitHub code search,
-reads each match's record to confirm, checks out the pairing records, and pushes with
+reads each match's record to confirm, clones each repository, and pushes with
 `gh`'s token. A record committed since the search index last updated is picked
 up a run later. It syncs every scheduled paper and carries on past a failing
 one, exiting nonzero after attempting them all. The `ghcr.io/allenai/asta`
@@ -87,10 +85,8 @@ helper (username `git`, password the token) and configure Git's identity, as
 describes, and authenticate `gh` (for example `GH_TOKEN`) with contents,
 pull-request and issue write access to each paper's repository.
 
-The command uses a temporary checkout with the linked paper and its pairing
-record. It keeps the Git history needed for merges and fetches file contents
-on demand when the server supports partial clone. The caller's working tree is
-left alone. A remote
+The command uses a temporary full clone, writes only the linked paper's files
+and its own pairing record to its branch, and leaves the caller's working tree alone. A remote
 [lock](overleaf-recovery.md#interrupted-runs) serializes runs from different machines. It keeps one PR per project on
 `asta/overleaf-sync/<project-id>`, labeled `asta:overleaf-sync`. Treat this branch
 and label as reserved for sync; close an unwanted PR before restarting it.
@@ -105,9 +101,8 @@ general execution sandbox. Quarto metadata, notebooks and filters can also execu
 inputs before enabling automatic previews, keep TeX shell escape disabled, and
 run paper builds without privileged tokens or secrets.
 
-A run with new edits updates the same PR and stops. Import-only runs leave
-that PR for a person and stop before publication. In two-way mode a later run
-squashes the PR only when it finds no newer Overleaf edits, the PR has no conflicts or paper
+A run with new edits updates the same PR and stops. A later run squashes that
+PR only when it finds no newer Overleaf edits, the PR has no conflicts or paper
 markers, and GitHub reports completed successful checks and permits merging.
 With no checks configured, the PR waits for a person to merge it. An empty
 checks list is reported as checks not yet visible because CI may still start.
@@ -118,7 +113,8 @@ sync PR, or a PR waiting for checks or a reviewer. It exits nonzero only when
 an operator must act, such as an authentication or permission failure, a
 refusal, or a conflict it could not record on GitHub, so a scheduler's failure
 alert means someone has to step in.
-The PR description tells reviewers whether they need to merge the co-author edits themselves; it does not restate what GitHub's merge box shows. A conflict adds one
+The PR description normally says only that it holds co-author edits and merges
+itself; it does not restate what GitHub's merge box shows. A conflict adds one
 line, removed once resolved, that links each conflicting workspace change and
 @-mentions its GitHub author, says fixes pushed to the sync branch are kept, and
 links the conflict recovery section by full URL.

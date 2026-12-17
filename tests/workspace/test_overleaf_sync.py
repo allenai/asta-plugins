@@ -651,13 +651,8 @@ def test_fast_path_defers_changed_or_unverified_state(published, github, change)
         assert result.exit_code == 0, result.output
 
 
-@pytest.mark.parametrize("relative_origin", [False, True])
-def test_new_edits_create_one_pr_and_quiet_rerun_waits_for_checks(
-    setup, github, relative_origin
-):
+def test_new_edits_create_one_pr_and_quiet_rerun_waits_for_checks(setup, github):
     seed, project = prepare(setup)
-    if relative_origin:
-        git(project, "remote", "set-url", "origin", "../workspace.git")
     original = git(project, "rev-parse", "HEAD")
     overleaf_edit(seed, "main.tex", "coauthor edit\n")
     result = invoke(project)
@@ -714,11 +709,8 @@ def test_sync_works_with_symlinked_temporary_ancestor(setup, github, monkeypatch
     assert git(project, "show", f"{head}:paper/main.tex") == "coauthor edit"
 
 
-@pytest.mark.parametrize("importing", [False, True])
-def test_conflict_is_left_in_pr_and_never_merged(setup, github, importing):
+def test_conflict_is_left_in_pr_and_never_merged(setup, github):
     seed, project = prepare(setup)
-    if importing:
-        import_only(project)
     (project / "paper/main.tex").write_text("workspace edit\n")
     commit_all(project)
     git(project, "push", "origin", "HEAD:main")
@@ -727,10 +719,9 @@ def test_conflict_is_left_in_pr_and_never_merged(setup, github, importing):
     assert result.exit_code == 0, result.output
     assert len(github["prs"]) == 1
     body = github["prs"][0]["body"]
-    conflict_body = sync.IMPORT_CONFLICT_BODY if importing else sync.CONFLICT_BODY
-    assert body.startswith(conflict_body)
+    assert body.startswith(sync.CONFLICT_BODY)
     assert "Nothing to do" not in body
-    line = body.removeprefix(conflict_body).strip()
+    line = body.removeprefix(sync.CONFLICT_BODY).strip()
     assert "\n" not in line
     assert "by @workspace-author" in line
     assert "Fixes pushed to this branch are kept" in line
@@ -752,339 +743,11 @@ def test_conflict_is_left_in_pr_and_never_merged(setup, github, importing):
     git(project, "push", "origin", f"HEAD:{branch}")
     result = invoke(project)
     assert result.exit_code == 0, result.output
-    assert github["prs"][0]["body"] == (
-        sync.IMPORT_BODY if importing else sync.DEFAULT_BODY
-    )
+    assert github["prs"][0]["body"] == sync.DEFAULT_BODY
     git(project, "fetch", "origin", branch)
     assert git(project, "show", f"origin/{branch}:paper/main.tex") == (
         "workspace edit\nOverleaf edit"
     )
-
-
-def set_schedule(project, mode):
-    path = project / ".asta/overleaf/paper.json"
-    record = json.loads(path.read_text())
-    if mode is False:
-        record.pop("schedule", None)
-    else:
-        record["schedule"] = mode
-    record.pop("requires_asta", None)
-    record.update(sync.ov.pairing_stamp(mode))
-    path.write_text(json.dumps(record, indent=2) + "\n")
-    commit_all(project)
-
-
-def import_only(project):
-    set_schedule(project, "import")
-    git(project, "push", "origin", "HEAD:main")
-
-
-def test_import_only_opens_pr_and_never_merges_or_publishes(setup, github):
-    seed, project = prepare(setup)
-    import_only(project)
-    overleaf_head = git(seed, "rev-parse", "HEAD")
-    # A workspace edit on main must not reach Overleaf in import-only mode.
-    (project / "paper/notes.tex").write_text("workspace only\n")
-    commit_all(project)
-    git(project, "push", "origin", "HEAD:main")
-    result = invoke(project)
-    assert result.exit_code == 0, result.output
-    assert "No new Overleaf edits to import." in result.output
-    assert not github["prs"] and not github["merges"]
-    assert git(seed, "rev-parse", "HEAD") == overleaf_head
-
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    overleaf_head = git(seed, "rev-parse", "HEAD")
-    result = invoke(project)
-    assert result.exit_code == 0, result.output
-    assert len(github["prs"]) == 1
-    assert github["prs"][0]["body"].startswith(sync.IMPORT_BODY)
-    assert "a person merges it" in result.output
-    sync.report(project, "allenai/test", "1234567", "Earlier sync failed.")
-    # A healthy rerun clears the failure notice while the PR waits for a person.
-    result = invoke(project)
-    assert result.exit_code == 0, result.output
-    assert "a person merges it" in result.output
-    assert github["issues"][0]["state"] == "closed"
-    assert not github["merges"]
-    assert git(seed, "rev-parse", "HEAD") == overleaf_head
-    assert not git(
-        project, "ls-remote", "origin", "refs/asta/overleaf-sync-lock/1234567"
-    )
-
-
-def test_pull_changes_pairing_format_with_schedule(setup):
-    _, project = prepare(setup)
-    path = _record(project / "paper")
-
-    result = run(project, "pull", "--import-only")
-    assert result.exit_code == 0, result.output
-    record = json.loads(path.read_text())
-    assert record["schedule"] == "import"
-    assert record["format"] == 2
-    assert "requires_asta" not in record
-    commit_all(project)
-
-    result = run(project, "pull", "--schedule")
-    assert result.exit_code == 0, result.output
-    record = json.loads(path.read_text())
-    assert record["schedule"] is True
-    assert record["format"] == 1
-
-
-def test_direct_sync_refuses_unstamped_import_only_before_remote_access(
-    setup, github, monkeypatch
-):
-    _, project = prepare(setup)
-    path = _record(project / "paper")
-    record = json.loads(path.read_text())
-    record["schedule"] = "import"
-    path.write_text(json.dumps(record))
-    real_git = sync.ov.git
-
-    def local_git(*args, **kwargs):
-        assert args[0] not in {"ls-remote", "fetch", "push", "clone"}
-        return real_git(*args, **kwargs)
-
-    monkeypatch.setattr(sync.ov, "git", local_git)
-    result = invoke(project)
-    assert result.exit_code == 1, result.output
-    assert 'requires "format": 2' in result.output
-    assert not github["calls"]
-
-
-def test_import_only_opens_pr_to_record_empty_overleaf_commit(setup, github):
-    seed, project = prepare(setup)
-    import_only(project)
-    git(seed, "commit", "--allow-empty", "-m", "Empty Overleaf commit")
-    git(seed, "push", "origin", "HEAD")
-    overleaf_head = git(seed, "rev-parse", "HEAD")
-
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert len(github["prs"]) == 1
-    assert not github["merges"]
-    branch = "asta/overleaf-sync/1234567"
-    git(project, "fetch", "origin", branch)
-    record = ".asta/overleaf/paper.json"
-    assert git(project, "diff", "--name-only", "main", f"origin/{branch}") == record
-    pairing = json.loads(git(project, "show", f"origin/{branch}:{record}"))
-    assert pairing["base"] == overleaf_head
-    assert pairing["schedule"] == "import"
-    assert pairing["format"] == 2
-
-
-def test_stale_two_way_checkout_cannot_publish_after_switch_to_import(setup, github):
-    seed, project = prepare(setup)
-    (project / "paper/main.tex").write_text("workspace-only change\n")
-    commit_all(project)
-    git(project, "push", "origin", "HEAD:main")
-    stale = git(project, "rev-parse", "HEAD")
-    import_only(project)
-    git(project, "checkout", "--detach", stale)
-    overleaf = git(seed, "rev-parse", "HEAD")
-
-    result = invoke(project)
-
-    assert result.exit_code == 1, result.output
-    assert "changed the Overleaf sync mode" in result.output
-    assert git(seed, "rev-parse", "HEAD") == overleaf
-    assert not github["prs"] and not github["merges"]
-
-
-def test_switch_to_import_after_merge_completes_without_publishing(
-    setup, github, monkeypatch
-):
-    seed, project = prepare(setup)
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    overleaf_head = git(seed, "rev-parse", "HEAD")
-    assert invoke(project).exit_code == 0
-    github["prs"][0]["statusCheckRollup"] = [{"state": "SUCCESS"}]
-    github["allow_merge"] = True
-    original = sync.gh
-
-    def switch_after_merge(root, *args, **kwargs):
-        result = original(root, *args, **kwargs)
-        if args[:2] == ("pr", "merge"):
-            origin = project.parent / "workspace.git"
-            other = project.parent / "other"
-            git(project, "clone", str(origin), str(other))
-            (other / "paper/notes.tex").write_text("Workspace edit\n")
-            import_only(other)
-        return result
-
-    monkeypatch.setattr(sync, "gh", switch_after_merge)
-
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert "switched to import-only" in result.output
-    assert len(github["merges"]) == 1
-    assert not github["prs"] and not github["issues"]
-    assert git(seed, "rev-parse", "HEAD") == overleaf_head
-    assert not git(project, "ls-remote", "origin", sync.ov.record_ref(URL))
-
-
-@pytest.mark.parametrize(
-    ("old_mode", "new_mode"),
-    [
-        (True, "import"),
-        ("import", True),
-        ("import", False),
-        (False, True),
-        (1, True),
-        (0, False),
-    ],
-)
-@pytest.mark.parametrize("legacy", [False, True])
-def test_open_sync_pr_retains_imported_base_when_mode_changes(
-    setup, github, old_mode, new_mode, legacy
-):
-    seed, project = prepare(setup)
-    if old_mode is not True:
-        set_schedule(project, old_mode)
-        git(project, "push", "origin", "HEAD:main")
-    if legacy and old_mode != "import":
-        path = _record(project / "paper")
-        pairing = json.loads(path.read_text())
-        for key in sync.ov.format_stamp():
-            pairing.pop(key)
-        path.write_text(json.dumps(pairing, indent=2) + "\n")
-        commit_all(project)
-        git(project, "push", "origin", "HEAD:main")
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    overleaf_head = git(seed, "rev-parse", "HEAD")
-    assert invoke(project).exit_code == 0
-    pr = github["prs"][0]
-    original = pr["headRefOid"]
-
-    set_schedule(project, new_mode)
-    tip = git(project, "rev-parse", "HEAD")
-    git(project, "push", "origin", "HEAD:main")
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert "Updated" in result.output
-    assert github["prs"] == [pr] and not github["merges"]
-    assert pr["body"] == (
-        sync.IMPORT_BODY if new_mode == "import" else sync.DEFAULT_BODY
-    )
-    branch = "asta/overleaf-sync/1234567"
-    git(project, "fetch", "origin", branch)
-    git(project, "merge-base", "--is-ancestor", original, f"origin/{branch}")
-    git(project, "merge-base", "--is-ancestor", tip, f"origin/{branch}")
-    assert git(project, "show", f"origin/{branch}:paper/main.tex") == "Overleaf edit"
-    pairing = json.loads(
-        git(project, "show", f"origin/{branch}:.asta/overleaf/paper.json")
-    )
-    assert pairing.get("schedule", False) == new_mode
-    assert type(pairing.get("schedule", False)) is type(new_mode)
-    assert pairing["format"] == sync.ov.pairing_stamp(new_mode)["format"]
-    assert pairing["base"] == overleaf_head == git(seed, "rev-parse", "HEAD")
-
-
-def test_mode_change_does_not_resolve_conflicting_base_edits(setup, github):
-    seed, project = prepare(setup)
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    assert invoke(project).exit_code == 0
-    original = github["prs"][0]["headRefOid"]
-    overleaf_edit(seed, "main.tex", "Second Overleaf edit\n")
-    path = _record(project / "paper")
-    pairing = json.loads(path.read_text())
-    pairing.update(base=git(seed, "rev-parse", "HEAD"), schedule="import")
-    pairing.pop("requires_asta", None)
-    pairing.update(sync.ov.pairing_stamp("import"))
-    path.write_text(json.dumps(pairing, indent=2) + "\n")
-    commit_all(project)
-    git(project, "push", "origin", "HEAD:main")
-
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert "conflicts in .asta/overleaf/paper.json" in result.output
-    assert github["prs"][0]["body"].startswith(sync.IMPORT_CONFLICT_BODY)
-    assert original in git(
-        project, "ls-remote", "origin", "refs/heads/asta/overleaf-sync/1234567"
-    )
-    assert not github["merges"]
-
-
-def test_base_merge_reports_paper_and_schedule_conflicts_together(setup, github):
-    seed, project = prepare(setup)
-    overleaf_edit(seed, "main.tex", "Overleaf conflict\n")
-    assert invoke(project).exit_code == 0
-    original = github["prs"][0]["headRefOid"]
-
-    (project / "paper/main.tex").write_text("Workspace conflict\n")
-    commit_all(project)
-    paper_edit = git(project, "rev-parse", "HEAD")
-    import_only(project)
-    schedule_edit = git(project, "rev-parse", "HEAD")
-
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert "conflicts in .asta/overleaf/paper.json, paper/main.tex" in result.output
-    body = github["prs"][0]["body"]
-    assert body.startswith(sync.IMPORT_CONFLICT_BODY)
-    assert paper_edit in body
-    assert schedule_edit in body
-    branch = "refs/heads/asta/overleaf-sync/1234567"
-    assert git(project, "ls-remote", "origin", branch).split()[0] == original
-    assert not github["merges"]
-
-
-def test_mode_change_does_not_discard_a_pairing_metadata_edit(setup, github):
-    seed, project = prepare(setup)
-    path = _record(project / "paper")
-    pairing = json.loads(path.read_text())
-    pairing["extra"] = {"value": True}
-    path.write_text(json.dumps(pairing, indent=2) + "\n")
-    commit_all(project)
-    git(project, "push", "origin", "HEAD:main")
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    assert invoke(project).exit_code == 0
-
-    branch = "asta/overleaf-sync/1234567"
-    git(project, "fetch", "origin", branch)
-    git(project, "checkout", "--detach", f"origin/{branch}")
-    pairing = json.loads(path.read_text())
-    pairing["extra"]["value"] = 1
-    path.write_text(json.dumps(pairing) + "\n")
-    commit_all(project)
-    original = git(project, "rev-parse", "HEAD")
-    git(project, "push", "origin", f"HEAD:{branch}")
-    git(project, "checkout", "main")
-    import_only(project)
-
-    result = invoke(project)
-
-    assert result.exit_code == 0, result.output
-    assert "conflicts in .asta/overleaf/paper.json" in result.output
-    assert github["prs"][0]["body"].startswith(sync.IMPORT_CONFLICT_BODY)
-    assert git(project, "ls-remote", "origin", f"refs/heads/{branch}").split()[0] == (
-        original
-    )
-    assert not github["merges"]
-
-
-def test_sync_refuses_mode_change_only_on_open_pr(setup, github):
-    seed, project = prepare(setup)
-    overleaf_edit(seed, "main.tex", "Overleaf edit\n")
-    assert invoke(project).exit_code == 0
-    branch = "asta/overleaf-sync/1234567"
-    git(project, "fetch", "origin", branch)
-    git(project, "checkout", "--detach", f"origin/{branch}")
-    set_schedule(project, "import")
-    git(project, "push", "origin", f"HEAD:{branch}")
-    git(project, "checkout", "main")
-
-    result = invoke(project)
-
-    assert result.exit_code == 1, result.output
-    assert "The sync branch changed the Overleaf sync mode" in result.output
-    assert not github["merges"]
 
 
 def test_resolved_conflict_line_is_removed_before_merge(setup, github):
@@ -2367,7 +2030,7 @@ def test_older_cli_stops_on_newer_sync_pr(setup, github, monkeypatch, hint, upgr
     pr = github["prs"][0]
     pr["body"] = pr["body"].replace(
         sync.FORMAT_LINE,
-        f"<!-- asta-overleaf-sync-format: {sync.ov.IMPORT_FORMAT + 1}{hint} -->",
+        f"<!-- asta-overleaf-sync-format: {sync.ov.FORMAT + 1}{hint} -->",
     )
     writes = github["writes"]
     body = pr["body"]
@@ -2600,7 +2263,7 @@ def test_relocated_or_ambiguous_pr_header_refuses_before_writes(
     assert invoke(project).exit_code == 0
     pr = github["prs"][0]
     body = header.format(
-        stamp=f"<!-- asta-overleaf-sync-format: {sync.ov.IMPORT_FORMAT + 1} requires-asta: 9.9.9 -->"
+        stamp=f"<!-- asta-overleaf-sync-format: {sync.ov.FORMAT + 1} requires-asta: 9.9.9 -->"
     )
     pr["body"] = body
     refs = git(project, "ls-remote", "origin")
