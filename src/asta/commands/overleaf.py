@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import monotonic as _sync_monotonic
 from time import sleep as _sync_sleep
 from uuid import uuid4
@@ -236,7 +236,7 @@ def clone_workspace(
 
 
 def sparse_workspace(root: Path, *paths: str) -> None:
-    """Materialize literal paths, including ancestor metadata used by Git."""
+    """Set sparse paths and ancestor metadata before a fresh clone's first checkout."""
 
     paths = tuple(path.removesuffix("/") for path in paths)
     if any(
@@ -254,7 +254,7 @@ def sparse_workspace(root: Path, *paths: str) -> None:
         return "/" + re.sub(r"([\\*?\[\] ])", r"\\\1", path)
 
     parents = sorted(
-        {parent.as_posix() for path in paths for parent in Path(path).parents}
+        {parent.as_posix() for path in paths for parent in PurePosixPath(path).parents}
     )
     patterns = []
     for parent in parents:
@@ -265,7 +265,7 @@ def sparse_workspace(root: Path, *paths: str) -> None:
             patterns.extend((pattern(parent), f"!{pattern(parent)}/*"))
     for parent in parents:
         for name in (".gitattributes", ".gitignore"):
-            patterns.append(pattern((Path(parent) / name).as_posix()))
+            patterns.append(pattern((PurePosixPath(parent) / name).as_posix()))
     patterns.extend(map(pattern, paths))
     # Configure the fresh clone before checkout, including on Git 2.29 where
     # sparse-checkout set does not take a --no-cone option.

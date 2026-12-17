@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scheduled Overleaf sync uses smaller Git checkouts when the workspace keeps
+  large files outside the paper directory.
+
 - A workspace's `make check` now fails when the evidence filter reports an
   `.ev` span with an unknown key or no quote. These diagnostics were printed
   during the render but did not fail the check.
