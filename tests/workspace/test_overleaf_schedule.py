@@ -213,6 +213,71 @@ def github_points_at(monkeypatch, base, repos):
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
 
 
+def test_scheduled_discovery_skips_repos_that_no_longer_have_a_pairing(
+    tmp_path, monkeypatch
+):
+    git(tmp_path, "init", "-qb", "main", "empty")
+    git(tmp_path, "init", "-qb", "main", "unpaired")
+    unpaired = tmp_path / "unpaired"
+    (unpaired / "ordinary.txt").write_text("unrelated\n")
+    commit_all(unpaired)
+    repos = {"o/empty": "empty", "o/unpaired": "unpaired"}
+    github_points_at(monkeypatch, tmp_path, repos)
+    monkeypatch.setattr(
+        schedule, "owner_repos", lambda owner: [(n, None) for n in repos]
+    )
+
+    result = run(tmp_path, "sync", "--github-owner", "o")
+
+    assert result.exit_code == 0, result.output
+    assert "No paper with schedule turned on" in result.output
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX filenames and symlinks")
+def test_sparse_workspace_checks_out_literal_nested_paths(tmp_path):
+    git(tmp_path, "init", "-qb", "main", "source")
+    source = tmp_path / "source"
+    paper_dir = "studies/a *?[1]/paper"
+    files = {
+        f"{paper_dir}/main.tex",
+        ov.record_of(paper_dir),
+        "studies/.gitignore",
+        "studies/blocked",
+        ".gitattributes",
+    }
+    for name in files | {"studies/a xy1/paper/main.tex", "studies/other.txt"}:
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n")
+    (source / "studies/link").symlink_to("blocked")
+    commit_all(source)
+    dest = tmp_path / "sparse"
+    ov.clone_workspace(str(source), dest)
+    ov.sparse_workspace(
+        dest,
+        f"{paper_dir}/",
+        ov.record_of(paper_dir),
+        "studies/blocked/paper",
+        "studies/link/paper",
+    )
+    ov.git("reset", "--hard", "HEAD", cwd=dest)
+
+    assert (dest / "studies/link").is_symlink()
+    assert {
+        name for name in git(dest, "ls-files").splitlines() if (dest / name).is_file()
+    } == files | {"studies/link"}
+
+
+@pytest.mark.parametrize(
+    "path", ["", ".", "/", "/paper", "./paper", "a//b", "a/../b", "a\rb", "a\nb"]
+)
+def test_sparse_workspace_rejects_invalid_paths(tmp_path, path):
+    git(tmp_path, "init", "-qb", "main")
+
+    with pytest.raises(ov.SyncError, match="Sparse checkout paths"):
+        ov.sparse_workspace(tmp_path, path)
+
+
 def test_clone_failure_is_that_repos_failure(setup, monkeypatch):
     _, project = setup
     assert run(project, "pull", URL, "--schedule").exit_code == 0

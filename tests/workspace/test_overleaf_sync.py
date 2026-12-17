@@ -1117,7 +1117,10 @@ def test_reporting_error_preserves_original_refusal(setup, github, monkeypatch):
     assert "fixture reporting failure" not in result.output
 
 
-def test_missing_branch_configuration_reports_refusal(setup, github, tmp_path):
+@pytest.mark.parametrize("keep_paper", [True, False])
+def test_missing_branch_configuration_reports_refusal(
+    setup, github, tmp_path, keep_paper
+):
     seed, project = prepare(setup)
     overleaf_edit(seed, "main.tex", "new edit\n")
     assert invoke(project).exit_code == 0
@@ -1125,12 +1128,48 @@ def test_missing_branch_configuration_reports_refusal(setup, github, tmp_path):
     git(project, "clone", str(project.parent / "workspace.git"), str(dest))
     git(dest, "checkout", "asta/overleaf-sync/1234567")
     git(dest, "rm", ".asta/overleaf/paper.json")
+    if not keep_paper:
+        git(dest, "rm", "-r", "paper")
     git(dest, "commit", "-m", "remove config")
     git(dest, "push", "origin", "HEAD:asta/overleaf-sync/1234567")
     result = invoke(project)
     assert result.exit_code == 1, result.output
     assert "restore the linked paper configuration" in result.output
     assert "restore the linked paper configuration" in github["prs"][0]["body"]
+
+
+@pytest.mark.parametrize("delete_branch", [True, False])
+def test_sync_branch_fetch_failure_distinguishes_concurrent_deletion(
+    setup, github, monkeypatch, delete_branch
+):
+    seed, project = prepare(setup)
+    overleaf_edit(seed, "main.tex", "new edit\n")
+    assert invoke(project).exit_code == 0
+    branch_ref = "refs/heads/asta/overleaf-sync/1234567"
+    original = sync.ov.git
+
+    def fail_fetch(*args, **kwargs):
+        if args[0] == "fetch" and args[-1] == branch_ref:
+            if delete_branch:
+                original("push", "origin", f":{branch_ref}", cwd=project)
+            else:
+                raise sync.ov.GitCommandError("fixture fetch failure", 128)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sync.ov, "git", fail_fetch)
+    result = invoke(project)
+
+    assert result.exit_code == 1, result.output
+    expected = (
+        "Sync branch changed while reading it; retry."
+        if delete_branch
+        else "fixture fetch failure"
+    )
+    assert expected in result.output
+    assert not github["merges"]
+    assert not git(
+        project, "ls-remote", "origin", "refs/asta/overleaf-sync-lock/1234567"
+    )
 
 
 @pytest.mark.parametrize("key", ["user.name", "user.email"])

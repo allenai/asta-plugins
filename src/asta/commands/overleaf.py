@@ -238,10 +238,15 @@ def clone_workspace(
 def sparse_workspace(root: Path, *paths: str) -> None:
     """Materialize literal paths, including ancestor metadata used by Git."""
 
-    paths = tuple(path.rstrip("/") for path in paths)
-    if any("\r" in path or "\n" in path for path in paths):
+    paths = tuple(path.removesuffix("/") for path in paths)
+    if any(
+        "\r" in path
+        or "\n" in path
+        or any(part in {"", ".", ".."} for part in path.split("/"))
+        for path in paths
+    ):
         raise SyncError(
-            "Sparse checkout paths cannot contain carriage returns or newlines.",
+            "Sparse checkout paths must be canonical workspace-relative paths without line breaks.",
             recovery="paper-directory",
         )
 

@@ -846,20 +846,25 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                 for key, value in identity.items():
                     ov.git("config", key, value, cwd=work)
                 tip = ov.git("rev-parse", f"origin/{default_name}", cwd=work)
+                branch_ref = f"refs/heads/{branch}"
                 old = ov.git(
-                    "ls-remote", "--heads", "origin", f"refs/heads/{branch}", cwd=root
+                    "ls-remote", "--heads", "origin", branch_ref, cwd=root
                 ).split()
                 old_head = old[0] if old else ""
                 if pr and old_head != pr["headRefOid"]:
                     raise ov.SyncError("Sync branch changed while reading it; retry.")
                 if old_head:
-                    ov.git(
-                        "fetch",
-                        "--no-tags",
-                        "origin",
-                        f"refs/heads/{branch}",
-                        cwd=work,
-                    )
+                    try:
+                        ov.git("fetch", "--no-tags", "origin", branch_ref, cwd=work)
+                    except ov.GitCommandError:
+                        current = ov.git(
+                            "ls-remote", "--heads", "origin", branch_ref, cwd=work
+                        ).split()
+                        if current != old:
+                            raise ov.SyncError(
+                                "Sync branch changed while reading it; retry."
+                            ) from None
+                        raise
                     if ov.git("rev-parse", "FETCH_HEAD", cwd=work) != old_head:
                         raise ov.SyncError(
                             "Sync branch changed while reading it; retry."
@@ -998,9 +1003,9 @@ def sync_workspace(project: Path, directory: str) -> tuple[str, str]:
                     if head != old_head:
                         ov.git(
                             "push",
-                            f"--force-with-lease=refs/heads/{branch}:{old_head}",
+                            f"--force-with-lease={branch_ref}:{old_head}",
                             "origin",
-                            f"{head}:refs/heads/{branch}",
+                            f"{head}:{branch_ref}",
                             cwd=work,
                         )
                     opened = not pr
