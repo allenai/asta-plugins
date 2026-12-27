@@ -61,18 +61,39 @@ class TokenStorage:
         if not keyring_ok and self.use_keyring:
             logger.debug("Tokens saved to file only (keyring unavailable)")
 
+    def _newer_tokens(self, keyring_tokens: dict[str, str]) -> dict[str, str]:
+        """Return the file copy if its tokens expire later than the keyring's."""
+        try:
+            with open(self.token_file) as f:
+                file_tokens = json.load(f)
+        except Exception:
+            return keyring_tokens
+
+        if not isinstance(keyring_tokens, dict) or not isinstance(file_tokens, dict):
+            return keyring_tokens
+        keyring_expiry = keyring_tokens.get("expires_at")
+        file_expiry = file_tokens.get("expires_at")
+        if (
+            isinstance(keyring_expiry, (int, float))
+            and isinstance(file_expiry, (int, float))
+            and file_expiry > keyring_expiry
+        ):
+            return file_tokens
+        return keyring_tokens
+
     def load_tokens(self) -> dict[str, str] | None:
         """
         Load tokens from storage.
 
-        Prefers keyring, falls back to file. Both should be in sync
-        since save_tokens writes to both.
+        Prefers keyring, falls back to file. If a keyring write failed,
+        the file may hold a newer login; in that case use the file.
         """
         if self.use_keyring:
             try:
                 token_json = keyring.get_password(APP_NAME, "tokens")
                 if token_json:
-                    return json.loads(token_json)
+                    keyring_tokens = json.loads(token_json)
+                    return self._newer_tokens(keyring_tokens)
             except Exception as e:
                 logger.debug("Keyring load failed, trying file: %s", e)
 

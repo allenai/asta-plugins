@@ -62,6 +62,70 @@ class TestTokenStorage:
 
         assert storage.load_tokens() is None
 
+    @pytest.mark.parametrize(
+        "keyring_expiry,file_expiry,expected",
+        [
+            (100, 200, "file"),
+            (200, 100, "keyring"),
+            (200, 200, "keyring"),
+            (None, 200, "keyring"),
+            (100, None, "keyring"),
+        ],
+    )
+    def test_load_tokens_uses_newer_file_copy(
+        self, tmp_path, keyring_expiry, file_expiry, expected
+    ):
+        """Use the file copy when a failed keyring write left it newer."""
+        storage = TokenStorage(use_keyring=True)
+        storage.token_file = tmp_path / "tokens.json"
+        keyring_tokens = {"access_token": "keyring"}
+        file_tokens = {"access_token": "file"}
+        if keyring_expiry is not None:
+            keyring_tokens["expires_at"] = keyring_expiry
+        if file_expiry is not None:
+            file_tokens["expires_at"] = file_expiry
+        storage.token_file.write_text(json.dumps(file_tokens))
+
+        with patch(
+            "asta.auth.storage.keyring.get_password",
+            return_value=json.dumps(keyring_tokens),
+        ):
+            assert storage.load_tokens()["access_token"] == expected
+
+    def test_load_tokens_after_keyring_save_failure(self, tmp_path):
+        """A refresh saved only to the file replaces the stale keyring login."""
+        storage = TokenStorage(use_keyring=True)
+        storage.token_file = tmp_path / "tokens.json"
+        old = {"access_token": "old", "refresh_token": "old-refresh", "expires_at": 100}
+        new = {"access_token": "new", "refresh_token": "new-refresh", "expires_at": 200}
+        storage.token_file.write_text(json.dumps(old))
+
+        with (
+            patch(
+                "asta.auth.storage.keyring.get_password",
+                return_value=json.dumps(old),
+            ),
+            patch(
+                "asta.auth.storage.keyring.set_password",
+                side_effect=RuntimeError("keyring unavailable"),
+            ),
+        ):
+            storage.save_tokens(new)
+            assert storage.load_tokens() == new
+
+    @pytest.mark.parametrize("content", [None, "not json", "[]"])
+    def test_load_tokens_keeps_keyring_when_file_unusable(self, tmp_path, content):
+        storage = TokenStorage(use_keyring=True)
+        storage.token_file = tmp_path / "tokens.json"
+        if content is not None:
+            storage.token_file.write_text(content)
+        tokens = {"access_token": "keyring", "expires_at": 100}
+        with patch(
+            "asta.auth.storage.keyring.get_password",
+            return_value=json.dumps(tokens),
+        ):
+            assert storage.load_tokens() == tokens
+
 
 class TestAuthCommands:
     """Tests for auth CLI commands."""
