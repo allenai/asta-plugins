@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Token refresh waits up to 30 seconds for the token endpoint and no longer
+  resends a rotated refresh token when saving the new tokens fails. Timeout
+  errors without a message now log the exception type.
+
 - Scheduled Overleaf sync uses smaller Git checkouts when the workspace keeps
   large files outside the paper directory.
 

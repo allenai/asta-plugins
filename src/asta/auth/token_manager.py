@@ -145,7 +145,24 @@ class TokenManager:
 
                     token_response = await self.flow.refresh_token(refresh_token)
 
-                    # Save new tokens
+                except AuthenticationError:
+                    # Auth errors (invalid grant, denied) won't be fixed by retry
+                    raise
+
+                except Exception as e:
+                    # HTTP timeouts often have an empty message.
+                    last_error = str(e) or type(e).__name__
+                    logger.warning(
+                        "Token refresh attempt %d/%d failed: %s",
+                        attempt + 1,
+                        REFRESH_MAX_RETRIES,
+                        last_error,
+                    )
+                    continue
+
+                # The server has already rotated the refresh token. Retrying the
+                # request after a storage failure would send the consumed token.
+                try:
                     self.storage.save_tokens(
                         {
                             "access_token": token_response.access_token,
@@ -155,26 +172,18 @@ class TokenManager:
                             "expires_at": int(time.time()) + token_response.expires_in,
                         }
                     )
-
-                    if attempt > 0:
-                        logger.info(
-                            "Token refresh succeeded on attempt %d", attempt + 1
-                        )
-
-                    return token_response.access_token
-
                 except AuthenticationError:
-                    # Auth errors (invalid grant, denied) won't be fixed by retry
                     raise
-
                 except Exception as e:
-                    last_error = e
-                    logger.warning(
-                        "Token refresh attempt %d/%d failed: %s",
-                        attempt + 1,
-                        REFRESH_MAX_RETRIES,
-                        e,
-                    )
+                    raise AuthenticationError(
+                        f"Could not save refreshed tokens: {str(e) or type(e).__name__}. "
+                        "Please re-authenticate with 'asta auth login'."
+                    ) from e
+
+                if attempt > 0:
+                    logger.info("Token refresh succeeded on attempt %d", attempt + 1)
+
+                return token_response.access_token
 
             raise AuthenticationError(
                 f"Token refresh failed after {REFRESH_MAX_RETRIES} attempts: "

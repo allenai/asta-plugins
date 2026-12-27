@@ -159,7 +159,10 @@ class DeviceAuthFlow:
         Returns:
             New token response
         """
-        async with httpx.AsyncClient() as client:
+        # Refresh tokens are single-use when rotation is enabled. Give the server
+        # longer to return the replacement token before giving up on the response.
+        timeout = httpx.Timeout(30.0, connect=5.0)
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(
                 self.token_url,
                 data={  # Use form data for better OAuth compatibility
