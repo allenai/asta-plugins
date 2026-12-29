@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `asta auth` now uses the newer login saved in `tokens.json` when an earlier
+  keyring write failed and left the keyring with stale tokens.
+
 - Scheduled Overleaf sync uses smaller Git checkouts when the workspace keeps
   large files outside the paper directory.
 
